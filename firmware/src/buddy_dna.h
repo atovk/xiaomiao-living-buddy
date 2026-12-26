@@ -3,15 +3,28 @@
 #include <cstddef>
 #include <cstdint>
 
-enum class BuddySpecies : uint8_t {
+enum class BuddySpecies : uint8_t { // saved in every pet: append only
     Cat = 0,
     Bunny = 1,
     Dragon = 2,
     Penguin = 3,
     Robot = 4,
     Ghost = 5,
-    Count = 6
+    Axolotl = 6,
+    Slime = 7,
+    Cactus = 8,
+    Capybara = 9,
+    Chonk = 10,
+    Duck = 11,
+    Goose = 12,
+    Mushroom = 13,
+    Octopus = 14,
+    Owl = 15,
+    Snail = 16,
+    Turtle = 17,
+    Count = 18
 };
+constexpr uint8_t BUDDY_SPECIES_COUNT = static_cast<uint8_t>(BuddySpecies::Count);
 
 enum class EyeStyle : uint8_t {
     RoundSparkle = 0,
@@ -59,7 +72,7 @@ struct HardwareEntropy {
 };
 
 struct BuddyDNA {
-    uint8_t species = 0;        // 0..5 (BuddySpecies)
+    uint8_t species = 0;        // 0..17 (BuddySpecies)
     uint8_t paletteIdx = 0;     // 0..7
     uint8_t eyeStyle = 0;       // 0..2 (EyeStyle)
     uint8_t headTrait = 0;      // 0..5 (HeadTrait)

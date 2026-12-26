@@ -7,7 +7,7 @@
 
 class Adafruit_GFX;
 
-// The Buddy: 6 species of 11 x 5 ASCII line art, drawn by its feet so everybody stands on the ground.
+// The Buddy: 18 kinds of 11 x 5 character line art (buddy_art.h), drawn by its feet so everybody stands on the ground.
 struct BuddyLook {
     int cx = 80;
     int footY = 110;   // lowest pixel row of the feet

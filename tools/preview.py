@@ -29,7 +29,9 @@ GAME = sorted(SRC.glob("world_*.cpp")) + [
     SRC / f"{name}.cpp" for name in ("pet_world", "buddy_dna", "ble_proximity", "sensors", "songbook", "secrets")
 ]
 # Everything that draws.
-RENDER = sorted(SRC.glob("scene_*.cpp")) + sorted(SRC.glob("ui_*.cpp")) + [SRC / "buddy_sprites.cpp", SRC / "pixel_art.cpp"]
+RENDER = sorted(SRC.glob("scene_*.cpp")) + sorted(SRC.glob("ui_*.cpp")) + [
+    SRC / f"{name}.cpp" for name in ("buddy_art", "buddy_sprites", "pixel_art")
+]
 
 
 # The graphics library and what draws with it see a tiny stand-in for the Arduino core.
@@ -120,8 +122,10 @@ SHEETS = {
     "sheet_3_games": ("feed", "music", "band_"),
     "sheet_4_me": ("me_", "reset_", "sticker_", "hint_"),
     "sheet_5_secrets": ("secret_",),
-    "sheet_6_buddies": ("species_",),
+    "sheet_6_buddies": ("kind_",),
+    "sheet_7_acts": ("act_",),
 }
+LAYOUT = {"sheet_5_secrets": (4, 2), "sheet_6_buddies": (6, 2), "sheet_7_acts": (18, 4)}  # columns, shrink
 COVER = ("egg_almost", "home_day", "trio_party", "band_my_melody", "secret_05_shades_a", "secret_12_fireworks_b")
 
 
@@ -137,7 +141,8 @@ def main():
         render_sounds(work, sounds)
     for sheet, prefixes in SHEETS.items():
         files = [screens / f"{name}.png" for name in names if name.startswith(prefixes)]
-        contact_sheet(files, out / f"{sheet}.png", columns=4 if sheet in ("sheet_5_secrets", "sheet_6_buddies") else 5)
+        columns, shrink = LAYOUT.get(sheet, (5, 2))
+        contact_sheet(files, out / f"{sheet}.png", columns, shrink)
     contact_sheet([screens / f"{name}.png" for name in COVER], out / "cover.png", columns=3)
     print(f"{len(names)} screens and {len(list(sounds.glob('*.wav')))} sounds in {out}")
 

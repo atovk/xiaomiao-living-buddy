@@ -6,8 +6,9 @@ This project is released under the [MIT License](LICENSE). It contains or uses t
 
 ### claude-desktop-buddy
 
-The character drawings in `firmware/src/buddy_sprites.cpp` (cat, rabbit, dragon, penguin, robot, ghost) are adapted
-from <https://github.com/anthropics/claude-desktop-buddy>, which is published under the MIT License:
+The 18 kinds of pet are those of <https://github.com/anthropics/claude-desktop-buddy>. In `firmware/src/buddy_art.cpp`
+the drawings of the cat, rabbit, dragon, penguin, robot and ghost are adapted from that project; the other twelve were
+redrawn for this one. It is published under the MIT License:
 
 > Copyright 2026 Anthropic, PBC.
 >

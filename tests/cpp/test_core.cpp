@@ -1,8 +1,11 @@
 // DNA, saving, sensors, beacons, clock sync, songs and secret melodies.
 
 #include <cmath>
+#include <cstring>
 #include <set>
+#include <string>
 
+#include "buddy_art.h"
 #include "check.h"
 #include "sim.h"
 #include "ui_theme.h"
@@ -17,7 +20,7 @@ void dna_mixes_packs_and_unpacks() {
     CHECK(s1 != 0 && s1 != mixHardwareEntropy(e2));
 
     std::set<int> species, palettes, timbres, eyes;
-    for (uint32_t i = 1; i <= 128; ++i) {
+    for (uint32_t i = 1; i <= 256; ++i) {
         const BuddyDNA d = generateBuddyDna(s1 ^ (i * 2654435761U));
         species.insert(d.species);
         palettes.insert(d.paletteIdx);
@@ -32,10 +35,64 @@ void dna_mixes_packs_and_unpacks() {
         CHECK_EQ(u.voicePitchStep, d.voicePitchStep);
         CHECK_EQ(u.birthSig, d.birthSig);
     }
-    CHECK_EQ(species.size(), 6);
+    CHECK_EQ(species.size(), BUDDY_SPECIES_COUNT);
     CHECK_EQ(palettes.size(), 8);
     CHECK_EQ(timbres.size(), 4);
     CHECK_EQ(eyes.size(), 3);
+}
+
+// Friends met when there were six kinds are stored in this format; each must stay the animal it was.
+void old_friends_stay_who_they_are() {
+    for (uint32_t species = 0; species < 6; ++species) {
+        const uint32_t remembered = 0x50000000U | (0x2A5U << 18) | (17U << 13) | (1U << 11) | (4U << 8) | (2U << 6) | (5U << 3) | species;
+        const BuddyDNA d = unpackBuddyDna(remembered);
+        CHECK_EQ(d.species, species);
+        CHECK_EQ(d.paletteIdx, 5);
+        CHECK_EQ(d.headTrait, 4);
+        CHECK_EQ(d.birthSig, 0x2A5);
+        CHECK_EQ(packBuddyDna(d), remembered);
+    }
+    std::set<uint32_t> packed;
+    for (uint8_t species = 0; species < BUDDY_SPECIES_COUNT; ++species) {
+        BuddyDNA d{};
+        d.species = species;
+        packed.insert(packBuddyDna(d));
+        CHECK_EQ(unpackBuddyDna(packBuddyDna(d)).species, species);
+    }
+    CHECK_EQ(packed.size(), BUDDY_SPECIES_COUNT);
+}
+
+void every_kind_is_completely_drawn() {
+    std::set<std::string> outlines, badges;
+    for (const SpeciesArt &art : SPECIES_ART) {
+        CHECK_EQ(std::strlen(art.badge), 5);
+        badges.insert(art.badge);
+        std::string outline;
+        for (int f = 0; f < static_cast<int>(BuddyFrame::Count); ++f) {
+            const Sprite sprite = art.frame(static_cast<BuddyFrame>(f));
+            std::string all;
+            for (int r = 0; r < SPRITE_ROWS; ++r) {
+                CHECK(sprite[r] != nullptr && std::strlen(sprite[r]) == static_cast<size_t>(SPRITE_COLS));
+                all += sprite[r];
+            }
+            CHECK(all.find_first_not_of(' ') != std::string::npos);
+            if (f == 0) outline = all;
+        }
+        outlines.insert(outline);
+        for (const char *row : art.paint) {
+            CHECK_EQ(std::strlen(row), SPRITE_COLS);
+            CHECK_EQ(std::strspn(row, " ab"), SPRITE_COLS);
+        }
+        // The eyes are where sunglasses, blinking and the eye shape of the DNA expect them.
+        for (const uint8_t col : {art.eyeColL, art.eyeColR}) {
+            CHECK_EQ(art.frame(BuddyFrame::Rest)[art.eyeRow][col], 'o');
+            CHECK_EQ(art.frame(BuddyFrame::Blink)[art.eyeRow][col], '-');
+            CHECK_EQ(art.frame(BuddyFrame::EatOpen)[art.eyeRow][col], 'O');
+        }
+        CHECK(std::strcmp(art.frame(BuddyFrame::LookLeft)[art.eyeRow], art.frame(BuddyFrame::LookRight)[art.eyeRow]) != 0);
+    }
+    CHECK_EQ(outlines.size(), BUDDY_SPECIES_COUNT);
+    CHECK_EQ(badges.size(), BUDDY_SPECIES_COUNT);
 }
 
 void friends_are_remembered() {
@@ -390,6 +447,8 @@ void rhythms_divide_the_shared_period() {
 
 int main() {
     RUN(dna_mixes_packs_and_unpacks);
+    RUN(old_friends_stay_who_they_are);
+    RUN(every_kind_is_completely_drawn);
     RUN(friends_are_remembered);
     RUN(sensors_recognise_gestures);
     RUN(only_a_hand_is_a_hug);

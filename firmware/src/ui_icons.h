@@ -11,6 +11,31 @@ struct Icon { // 12 x 12: bubbles, stickers, headers
     uint16_t rows[12];
 };
 
+template <typename RowT, int W, int H>
+constexpr void packRows(const char (&art)[W * H + H], RowT (&rows)[H]) {
+    for (int r = 0; r < H; ++r) {
+        RowT bits = 0;
+        for (int c = 0; c < W; ++c) {
+            if (art[r * (W + 1) + c] == '#') {
+                bits = static_cast<RowT>(bits | (1U << c));
+            }
+        }
+        rows[r] = bits;
+    }
+}
+
+constexpr Mini mini(const char (&art)[7 * 7 + 7]) {
+    Mini m{};
+    packRows<uint8_t, 7, 7>(art, m.rows);
+    return m;
+}
+
+constexpr Icon icon(const char (&art)[12 * 12 + 12]) {
+    Icon i{};
+    packRows<uint16_t, 12, 12>(art, i.rows);
+    return i;
+}
+
 extern const Mini MINI_FOOD;
 extern const Mini MINI_MUSIC;
 extern const Mini MINI_HEART;

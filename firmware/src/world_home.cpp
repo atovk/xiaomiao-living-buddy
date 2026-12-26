@@ -261,7 +261,7 @@ void inviteVisitor(Ctx &c) {
     w.soloVisitorActive = true;
     w.soloVisitorDna = generateBuddyDna(nextRand(w));
     if (w.soloVisitorDna.species == c.save.dna.species) {
-        w.soloVisitorDna.species = static_cast<uint8_t>((c.save.dna.species + 1U) % 6U);
+        w.soloVisitorDna.species = static_cast<uint8_t>((c.save.dna.species + 1U) % BUDDY_SPECIES_COUNT);
     }
     w.soloVisitorStage = c.save.stage;
     w.peerPose = BuddyPose::WavingFriend;

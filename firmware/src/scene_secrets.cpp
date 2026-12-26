@@ -276,7 +276,7 @@ void peekers(const Frame &f, uint32_t t) {
         const int in = ph < 200U ? static_cast<int>(ph * 26U / 200U)
                        : ph > 1000U ? static_cast<int>((1200U - ph) * 26U / 200U) : 26;
         BuddyDNA dna{};
-        dna.species = static_cast<uint8_t>((f.save.dna.species + 1U + k + t / 2400U) % 6U);
+        dna.species = static_cast<uint8_t>((f.save.dna.species + 1U + k + t / 2400U) % BUDDY_SPECIES_COUNT);
         dna.paletteIdx = static_cast<uint8_t>((k * 3U + t / 2400U) % BUDDY_PALETTE_COUNT);
         const int x = (k & 1U) ? 160 - in - 4 : in - 26;
         const int y = 34 + static_cast<int>(k) * 17;

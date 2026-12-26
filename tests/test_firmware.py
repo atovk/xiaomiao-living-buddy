@@ -41,7 +41,7 @@ class PortableCode(unittest.TestCase):
         self.assertEqual(done.returncode, 0, f"\n{done.stdout}{done.stderr}")
 
     def test_core(self):
-        self.run_cpp("test_core", preview.GAME)
+        self.run_cpp("test_core", [*preview.GAME, SRC / "buddy_art.cpp"])
 
     def test_world(self):
         self.run_cpp("test_world", preview.GAME)

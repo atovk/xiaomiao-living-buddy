@@ -294,13 +294,45 @@ int main(int argc, char **argv) {
     }
     shot("sticker_card", [](Shot &s) { showSecret(s, SecretId::MeteorShower, 600); s.w.cardSecret = SecretId::MeteorShower; s.w.cardStartMs = s.now - 600; s.w.pose = BuddyPose::HappyBounce; });
 
-    // ---- Every species, both sizes, a handful of poses ----
-    for (uint8_t sp = 0; sp < 6; ++sp) {
-        for (BuddyPose pose : {BuddyPose::IdleBreathe, BuddyPose::HappyBounce, BuddyPose::SleepingZzz, BuddyPose::DizzyStars}) {
-            char name[32];
-            std::snprintf(name, sizeof(name), "species_%u_pose_%02u", sp, static_cast<unsigned>(pose));
-            shot(name, [&](Shot &s) { s.save.dna.species = sp; s.save.dna.paletteIdx = sp; s.save.dna.headTrait = sp; s.save.dna.eyeStyle = sp % 3; s.w.pose = pose; s.w.sleeping = pose == BuddyPose::SleepingZzz; });
+    // ---- Every kind of Buddy: at rest, and in the poses that change its drawing ----
+    const auto kind = [](Shot &s, uint8_t sp, BuddyPose pose) {
+        s.save.dna.species = sp;
+        s.save.dna.paletteIdx = (sp * 5U + sp / 8U) % BUDDY_PALETTE_COUNT;
+        s.save.dna.headTrait = sp % 6;
+        s.save.dna.eyeStyle = sp % 3;
+        s.w.pose = pose;
+        s.w.sleeping = pose == BuddyPose::SleepingZzz;
+    };
+    struct Act { const char *name; BuddyPose pose; bool shades; };
+    for (const Act &act : {Act{"jump", BuddyPose::HappyBounce, false}, Act{"sing", BuddyPose::SingingNote, false},
+                           Act{"eat", BuddyPose::EatingOpen, false}, Act{"hide", BuddyPose::CoverEyes, false},
+                           Act{"dizzy", BuddyPose::DizzyStars, false}, Act{"sleep", BuddyPose::SleepingZzz, false},
+                           Act{"shades", BuddyPose::DancingSway, true}}) {
+        for (uint8_t sp = 0; sp < BUDDY_SPECIES_COUNT; ++sp) {
+            char name[40];
+            std::snprintf(name, sizeof(name), "act_%s_%02u", act.name, static_cast<unsigned>(sp));
+            shot(name, [&](Shot &s) { kind(s, sp, act.pose); if (act.shades) showSecret(s, SecretId::CoolShadesParty, 1500); });
         }
+    }
+    // Animals seen from the side turn towards their friends.
+    const auto party = [&](const char *name, uint8_t me, std::vector<uint8_t> others) {
+        shot(name, [&](Shot &s) {
+            withFriends(s, static_cast<uint8_t>(others.size()));
+            for (size_t i = 0; i < others.size(); ++i) s.w.coPlayPeers[i].dna.species = others[i];
+            s.save.dna.species = me;
+            s.save.dna.paletteIdx = 4;
+            s.w.gazeX = 2;
+        });
+    };
+    party("duo_duck_goose", 11, {12});
+    party("duo_snail_turtle", 16, {17});
+    party("trio_slime_owl_mushroom", 7, {15, 13});
+    party("trio_octopus_snail_axolotl", 14, {16, 6});
+    party("five_new_faces", 9, {8, 10, 12, 17});
+    for (uint8_t sp = 0; sp < BUDDY_SPECIES_COUNT; ++sp) {
+        char name[40];
+        std::snprintf(name, sizeof(name), "kind_%02u", static_cast<unsigned>(sp));
+        shot(name, [&](Shot &s) { kind(s, sp, BuddyPose::IdleBreathe); });
     }
     if (failures != 0) {
         std::fprintf(stderr, "%d empty screens\n", failures);

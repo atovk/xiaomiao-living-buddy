@@ -17,7 +17,9 @@
 
 ## 有什么
 
-**每台都不一样的宠物。** 外形、颜色、眼睛、头饰和音色，由硬件噪声和孩子敲蛋壳的节奏混合决定。六种 Buddy：猫、兔、龙、企鹅、机器人、幽灵。
+**每台都不一样的宠物。** 外形、颜色、眼睛、头饰和音色，由硬件噪声和孩子敲蛋壳的节奏混合决定。共有 18 种 Buddy：猫、兔、龙、企鹅、机器人、幽灵、六角恐龙、史莱姆、仙人掌、水豚、胖猫、鸭子、大鹅、蘑菇、章鱼、猫头鹰、蜗牛、乌龟。
+
+![18 种 Buddy](docs/screens/sheet_6_buddies.png)
 
 **一起玩才最热闹。** 不用配对，靠近就算在一起。一台触发彩蛋，附近所有机器一起看。
 
@@ -134,7 +136,8 @@ firmware/src/
   world_*.cpp pet_world.*  玩法规则：纯 C++，不依赖 Arduino，可在电脑上测试
   secrets.* songbook.*     彩蛋表、歌本
   scene_*.cpp ui_*.cpp     画面：只读取世界状态
-  buddy_sprites.*          六种 Buddy 的字符画、配色、眼睛、头饰
+  buddy_art.*              18 种 Buddy 的字符画和点缀色（只有数据）
+  buddy_sprites.*          把字符画画出来：配色、眼睛、头饰、动作
   sound_score.*            乐谱：每个音效是一小段音乐（只有数据）
   synth_engine.*           合成器：复音、混音、响度控制（纯 C++）
   sound_synth.*            扬声器驱动（PWM + I2S）与播放队列
@@ -159,7 +162,8 @@ docs/DESIGN.md             设计理由、声音与多机同步的做法、踩�
 Living Buddy is unofficial, open-source firmware that turns the Xiaomiao handheld (ESP32, 160×128 screen, six
 buttons) into a virtual pet for children aged 2 to 6 who cannot read yet.
 
-- An egg hatches into a pet whose look and sound come from hardware noise and the rhythm of the child's own taps.
+- An egg hatches into one of 18 kinds of pet. Its look and sound come from hardware noise and the rhythm of the
+  child's own taps.
 - No text on screen, no wrong moves, no penalties, no Wi-Fi, no accounts, no data collection.
 - Consoles near each other find one another over Bluetooth beacons, without pairing. The pets wave, share fruit, and
   play five songs as a band, each console with its own part.
@@ -175,4 +179,4 @@ This is a hobby project. It is not affiliated with or endorsed by TAL Education 
 
 [MIT](LICENSE) © 2026 atovk。可以自由使用、修改和分发，保留版权声明即可。
 
-六种 Buddy 的字符画改编自 Anthropic 的 [claude-desktop-buddy](https://github.com/anthropics/claude-desktop-buddy)（MIT）。编译时下载的 Adafruit 图形库、Arduino-ESP32 等各有自己的许可证，见[第三方声明](THIRD_PARTY_NOTICES.md)。
+18 种 Buddy 的种类来自 Anthropic 的 [claude-desktop-buddy](https://github.com/anthropics/claude-desktop-buddy)（MIT）：猫、兔、龙、企鹅、机器人、幽灵的字符画由它改编，其余 12 种为本项目重画。编译时下载的 Adafruit 图形库、Arduino-ESP32 等各有自己的许可证，见[第三方声明](THIRD_PARTY_NOTICES.md)。

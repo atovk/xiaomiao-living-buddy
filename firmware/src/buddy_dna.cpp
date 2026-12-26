@@ -54,7 +54,7 @@ uint32_t deriveDeviceId24(uint64_t efuseMac) {
 BuddyDNA generateBuddyDna(uint32_t seed) {
     uint64_t st = (static_cast<uint64_t>(seed) << 32) ^ 0xD1B54A32D192ED03ULL;
     BuddyDNA dna;
-    dna.species = static_cast<uint8_t>(splitMix64(st) % static_cast<uint8_t>(BuddySpecies::Count));
+    dna.species = static_cast<uint8_t>(splitMix64(st) % BUDDY_SPECIES_COUNT);
     dna.paletteIdx = static_cast<uint8_t>(splitMix64(st) % BUDDY_PALETTE_COUNT);
     dna.eyeStyle = static_cast<uint8_t>(splitMix64(st) % static_cast<uint8_t>(EyeStyle::Count));
     dna.headTrait = static_cast<uint8_t>(splitMix64(st) % static_cast<uint8_t>(HeadTrait::Count));
@@ -65,30 +65,33 @@ BuddyDNA generateBuddyDna(uint32_t seed) {
 }
 
 // Bit layout (32 bits total):
-// [0..2]   species (3b, 0..5)
+// [0..2]   species, low 3 bits
 // [3..5]   paletteIdx (3b, 0..7)
 // [6..7]   eyeStyle (2b, 0..2)
 // [8..10]  headTrait (3b, 0..5)
 // [11..12] temperament (2b, 0..2)
 // [13..17] voicePitchStep (5b, 0..31)
 // [18..27] birthSig (10b, 0..1023)
-// [28..31] version nibble (0x5)
+// [28..31] 0x5, plus the high 2 bits of species in bits 29 and 31. They are 0 in everything that was packed
+//          when there were only six kinds, so remembered friends stay who they are.
 uint32_t packBuddyDna(const BuddyDNA &dna) {
     uint32_t p = 0;
-    p |= static_cast<uint32_t>(dna.species % 6) & 0x07U;
+    const uint32_t species = dna.species % BUDDY_SPECIES_COUNT;
+    p |= species & 0x07U;
     p |= (static_cast<uint32_t>(dna.paletteIdx % 8) & 0x07U) << 3;
     p |= (static_cast<uint32_t>(dna.eyeStyle % 3) & 0x03U) << 6;
     p |= (static_cast<uint32_t>(dna.headTrait % 6) & 0x07U) << 8;
     p |= (static_cast<uint32_t>(dna.temperament % 3) & 0x03U) << 11;
     p |= (static_cast<uint32_t>(dna.voicePitchStep) & 0x1FU) << 13;
     p |= (static_cast<uint32_t>(dna.birthSig) & 0x03FFU) << 18;
-    p |= 0x50000000UL;
+    p |= 0x50000000UL | ((species >> 3) & 1U) << 29 | ((species >> 4) & 1U) << 31;
     return p;
 }
 
 BuddyDNA unpackBuddyDna(uint32_t packed) {
     BuddyDNA dna;
-    dna.species = static_cast<uint8_t>((packed & 0x07U) % static_cast<uint8_t>(BuddySpecies::Count));
+    const uint32_t species = (packed & 0x07U) | ((packed >> 29) & 1U) << 3 | ((packed >> 31) & 1U) << 4;
+    dna.species = static_cast<uint8_t>(species % BUDDY_SPECIES_COUNT);
     dna.paletteIdx = static_cast<uint8_t>(((packed >> 3) & 0x07U) % BUDDY_PALETTE_COUNT);
     dna.eyeStyle = static_cast<uint8_t>(((packed >> 6) & 0x03U) % static_cast<uint8_t>(EyeStyle::Count));
     dna.headTrait = static_cast<uint8_t>(((packed >> 8) & 0x07U) % static_cast<uint8_t>(HeadTrait::Count));
