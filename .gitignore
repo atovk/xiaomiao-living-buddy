@@ -1,0 +1,15 @@
+.DS_Store
+__pycache__/
+*.py[cod]
+
+# Build output
+firmware/.pio/
+build/
+.test-build/
+
+# Flash dumps contain the pets and ids of real consoles
+backups/
+
+# Local tool state
+.omx/
+.claude/
