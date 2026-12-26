@@ -77,6 +77,39 @@ void sensors_recognise_gestures() {
     CHECK(snap.strongShake);
 }
 
+// Measured on the consoles: every sound sways the temperature reading by about a degree, and the Buddy
+// purred as if somebody had hugged it.
+void only_a_hand_is_a_hug() {
+    SensorFilterState st{};
+    RawSensorSample raw{};
+    SensorSnapshot snap{};
+    uint32_t now = 0, rng = 7;
+    const auto feel = [&](int adc, uint32_t ms, bool quiet) {
+        int warm = 0;
+        for (uint32_t t = 0; t < ms; t += 20, now += 20) {
+            rng = rng * 1664525U + 1013904223U;
+            raw.tempAdc = static_cast<uint16_t>(adc + static_cast<int>(rng >> 29) - 4);
+            raw.tempFresh = quiet;
+            updateSensorFilter(st, raw, now, snap);
+            warm += snap.handWarming;
+        }
+        return warm;
+    };
+    const int usual = 1560;
+    CHECK(ntcAdcToCelsius(usual) > 34.0f && ntcAdcToCelsius(usual) < 38.0f);
+    const int swayed = usual + 30; // one degree
+    CHECK(std::fabs(ntcAdcToCelsius(swayed) - ntcAdcToCelsius(usual)) > 0.7f);
+    CHECK_EQ(feel(usual, 60000, true), 0);
+    for (int i = 0; i < 20; ++i) { // a song, with short breaks between the notes
+        CHECK_EQ(feel(swayed, 900, false), 0);
+        CHECK_EQ(feel(usual, 300, true), 0);
+    }
+    CHECK_EQ(feel(swayed, 800, true), 0); // the supply recovers after the last note
+    CHECK_EQ(feel(usual, 3000, true), 0);
+    CHECK(feel(usual - 60, 4000, true) > 50); // a hand warms it by two degrees, and stays
+    CHECK_EQ(feel(usual, 60000, true) > 200, false);
+}
+
 void beacons_survive_the_air() {
     ProximityPacket tx{};
     tx.deviceId24 = 0xABCDEF;
@@ -90,9 +123,10 @@ void beacons_survive_the_air() {
     tx.actParam = 2;
     tx.targetId24 = 0x123456;
     tx.friendsMet = 3;
+    tx.band = BandState{true, true, true, 4, 13, 11};
     uint8_t adv[31];
     const size_t len = encodeBleAdvPayload(tx, adv);
-    CHECK_EQ(len, 25);
+    CHECK_EQ(len, 27);
     ProximityPacket rx{};
     CHECK(decodeBleAdvPayload(adv, len, rx));
     CHECK_EQ(rx.deviceId24, tx.deviceId24);
@@ -106,8 +140,22 @@ void beacons_survive_the_air() {
     CHECK_EQ(rx.actParam, 2);
     CHECK_EQ(rx.targetId24, 0x123456);
     CHECK_EQ(rx.friendsMet, 3);
+    CHECK(rx.band.inMusic && rx.band.playing && rx.band.keen);
+    CHECK_EQ(rx.band.song, 4);
+    CHECK_EQ(rx.band.block, 13);
+    CHECK_EQ(rx.band.offset, 11);
     adv[14] ^= 0x01;
     CHECK(!decodeBleAdvPayload(adv, len, rx));
+
+    // A console with last week's firmware sends the same without the band.
+    uint8_t old[31];
+    std::memcpy(old, adv, sizeof(old));
+    old[14] ^= 0x01;
+    old[3] = 21;
+    old[24] = computePacketCrc8(&old[5], 19);
+    CHECK(decodeBleAdvPayload(old, 25, rx));
+    CHECK_EQ(rx.deviceId24, tx.deviceId24);
+    CHECK(!rx.band.inMusic);
 
     // Poses above 15 do not fit the 4 bits and must not turn into an egg.
     tx.mood = static_cast<uint8_t>(BuddyPose::WavingFriend);
@@ -214,15 +262,89 @@ void songbook_is_consistent() {
     CHECK_EQ(songPhrasesDone(0, 7), 1);
     CHECK_EQ(songNoteAt(0, 42).degree, 0);
     for (uint8_t s = 0; s < SONG_COUNT; ++s) {
+        uint8_t at = 0;
         for (uint8_t i = 0; i < songLength(s); ++i) {
             const SongNote n = songNoteAt(s, i);
-            CHECK(n.degree >= 1 && n.degree <= 7);
+            CHECK(n.degree >= 1 && n.degree <= DEGREE_MAX);
+            CHECK(n.eighths >= 1 && n.eighths <= BAR);
+            CHECK_EQ(n.at, at);
+            CHECK(n.at / BAR == (n.at + n.eighths - 1) / BAR); // no note hangs over a bar line
+            CHECK_EQ(songStepAt(s, at), i);
+            at = static_cast<uint8_t>(at + n.eighths);
             CHECK(degreeToPad(n.degree) <= PAD_UP); // there is always an arrow to press
-            CHECK(degreeSound(n.degree, n.phraseEnd) != SoundEffect::None);
         }
+        CHECK_EQ(at, songEighths(s)); // every bar is full
+        CHECK_EQ(songNoteAt(s, songLength(s)).at, songEighths(s));
+        CHECK_EQ(songEighths(s) % PHRASE, 0);
         CHECK(songNoteAt(s, static_cast<uint8_t>(songLength(s) - 1)).phraseEnd);
+        CHECK_EQ(bandSongCycle(s) % PHRASE, 0);
+        CHECK(bandSongCycle(s) <= SONG_MAX_EIGHTHS); // or it does not fit into a beacon
+        // One press, one beat: the cues lie on quarters.
+        for (uint8_t i = 0; i < songLength(s); i = songNextCue(s, i)) CHECK_EQ(songNoteAt(s, i).at % 2, 0);
     }
     for (uint8_t pad = 0; pad < 4; ++pad) CHECK_EQ(degreeToPad(padToDegree(pad)), pad);
+}
+
+// Any two consoles may play any two of these at the same time.
+void every_part_of_a_band_is_in_tune() {
+    const auto good = [](const Voicing &v) {
+        for (int note : {int(v.root), int(v.mid), int(v.top)}) {
+            const int pc = note % 12;
+            CHECK(note == 0 || (note >= 62 && note <= 88)); // the coil rattles below, the tiny speaker shrieks above
+            CHECK(note == 0 || pc == 0 || pc == 2 || pc == 4 || pc == 5 || pc == 7 || pc == 9 || pc == 11);
+        }
+        CHECK(v.root != 0 && (v.mid == 0 || v.mid >= v.root + 3) && (v.top == 0 || v.top >= v.mid + 3));
+    };
+    static const std::set<int> kChord[4] = {{0, 4, 7}, {5, 9, 0}, {7, 11, 2}, {9, 0, 4}};
+    for (uint8_t h = 0; h < 4; ++h) {
+        const Harmony harmony = static_cast<Harmony>(h);
+        for (uint8_t d = 1; d <= DEGREE_MAX; ++d) {
+            good(melodyVoicing(d, harmony));
+            good(melodyVoicing(d, harmony, true));
+        }
+        for (uint8_t e = 0; e < BAR; ++e) {
+            for (BandPart part : {BandPart::Backing, BandPart::Bass, BandPart::Bells}) {
+                const PartNote p = backingAt(part, harmony, e);
+                if (p.level == 0) continue;
+                good(p.v);
+                for (int note : {int(p.v.root), int(p.v.mid), int(p.v.top)}) CHECK(note == 0 || kChord[h].count(note % 12));
+            }
+            const PartNote o = ornament(harmony, e);
+            good(o.v);
+            CHECK(kChord[h].count(o.v.root % 12));
+        }
+    }
+    // Long notes, the ones the ear rests on, belong to the harmony underneath.
+    for (uint8_t s = 0; s < SONG_COUNT; ++s) {
+        for (uint8_t i = 0; i < songLength(s); ++i) {
+            const SongNote n = songNoteAt(s, i);
+            if (n.eighths < 4) continue;
+            const Voicing v = melodyVoicing(n.degree, songHarmonyAt(s, n.at));
+            const int top = v.top ? v.top : v.mid ? v.mid : v.root;
+            CHECK(kChord[static_cast<int>(songHarmonyAt(s, n.at))].count(top % 12));
+        }
+    }
+    // In every phrase exactly one console has the melody, and everybody gets it in turn.
+    for (uint8_t size = 2; size <= 5; ++size) {
+        std::set<int> had;
+        for (uint8_t e = 0; e < PHRASE * size; e = static_cast<uint8_t>(e + PHRASE)) {
+            int melodies = 0;
+            for (uint8_t rank = 0; rank < size; ++rank) {
+                if (bandPart(0, rank, size, e) == BandPart::Melody) {
+                    ++melodies;
+                    had.insert(rank);
+                }
+            }
+            CHECK_EQ(melodies, 1);
+        }
+        CHECK_EQ(had.size(), size);
+    }
+    // In the round everybody sings the whole song.
+    for (uint8_t rank = 0; rank < 5; ++rank) {
+        int singing = 0;
+        for (uint8_t e = 0; e < bandSongEnd(SONG_TWO_TIGERS); ++e) singing += bandPart(SONG_TWO_TIGERS, rank, 5, e) == BandPart::Melody;
+        CHECK_EQ(singing, songEighths(SONG_TWO_TIGERS));
+    }
 }
 
 void secret_melodies_match_and_give_hints() {
@@ -270,12 +392,14 @@ int main() {
     RUN(dna_mixes_packs_and_unpacks);
     RUN(friends_are_remembered);
     RUN(sensors_recognise_gestures);
+    RUN(only_a_hand_is_a_hug);
     RUN(beacons_survive_the_air);
     RUN(friends_join_with_hysteresis_and_actions_fire_once);
     RUN(important_actions_stay_on_the_air);
     RUN(three_clocks_become_one);
     RUN(neighbours_commotion_is_noticed);
     RUN(songbook_is_consistent);
+    RUN(every_part_of_a_band_is_in_tune);
     RUN(secret_melodies_match_and_give_hints);
     RUN(hints_cover_everything_still_hidden);
     RUN(rhythms_divide_the_shared_period);

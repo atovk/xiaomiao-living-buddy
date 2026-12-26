@@ -198,6 +198,9 @@ int main(int argc, char **argv) {
     shot("trio", [](Shot &s) { withFriends(s, 2); s.w.interactionHeat = 20; });
     shot("trio_party", [](Shot &s) { withFriends(s, 2); s.w.interactionHeat = 85; s.w.heatLevel = 2; s.w.pose = BuddyPose::DancingSway; });
     shot("five_consoles", [](Shot &s) { withFriends(s, 4); s.w.interactionHeat = 60; s.w.heatLevel = 2; s.w.pose = BuddyPose::DancingSway; });
+    for (uint8_t n = 1; n <= 2; ++n) {
+        shot(n == 1 ? "duo_asleep" : "trio_asleep", [&](Shot &s) { withFriends(s, n); s.w.sleeping = true; s.w.pose = BuddyPose::SleepingZzz; s.w.coPlayPoses[0] = n == 1 ? BuddyPose::IdleBreathe : BuddyPose::SleepingZzz; });
+    }
     shot("visitor", [](Shot &s) { s.w.soloVisitorActive = true; s.w.soloVisitorDna = generateBuddyDna(9); s.w.soloVisitorDna.species = 1; s.w.buddyX = 42; s.w.peerPose = BuddyPose::HappyBounce; });
 
     // ---- Feeding ----
@@ -224,11 +227,38 @@ int main(int argc, char **argv) {
     shot("feed_giant", [&](Shot &s) { feed(s); showSecret(s, SecretId::GoldenApple, 900); s.w.giantUntilMs = s.w.secretUntilMs; });
 
     // ---- Music ----
-    const auto music = [](Shot &s) { s.w.mode = WorldMode::GameMusicEcho; s.w.songIdx = 0; s.w.songStep = 4; };
-    shot("music", music);
-    shot("music_note", [&](Shot &s) { music(s); s.w.noteHitMs = s.now - 90; s.w.noteHitDegree = 5; s.w.activeNotePad = PAD_UP; s.w.noteHighlightUntilMs = s.now + 200; s.w.pose = BuddyPose::HappyBounce; });
+    // `at`: eighths of the song that have gone by; without `on` it waits there for a press.
+    const auto music = [](Shot &s, uint8_t song = 0, float at = 8, bool on = false) {
+        s.w.mode = WorldMode::GameMusicEcho;
+        s.w.songIdx = song;
+        s.w.songOriginMs = s.now - static_cast<uint32_t>(at * static_cast<float>(EIGHTH_MS));
+        s.w.songUntil = on ? songEighths(song) : static_cast<uint8_t>(at);
+        s.w.songStep = songStepAt(song, static_cast<uint8_t>(on ? at + 1 : at));
+    };
+    const auto band = [&](Shot &s, uint8_t friends, uint8_t rank, uint8_t song, float at) {
+        music(s, song, at, true);
+        withFriends(s, friends);
+        s.w.bandPlaying = true;
+        s.w.bandSize = static_cast<uint8_t>(friends + 1U);
+        s.w.bandRank = rank;
+        for (uint8_t k = 0; k < friends; ++k) s.w.bandRankOf[k] = static_cast<uint8_t>(k < rank ? k : k + 1);
+        s.w.songUntil = bandSongCycle(song);
+        s.w.songStep = songStepAt(song, static_cast<uint8_t>(std::max(0.0f, at + 1 - s.w.songEntry())));
+        s.w.pose = BuddyPose::DancingSway;
+    };
+    shot("music", [&](Shot &s) { music(s); });
+    shot("music_note", [&](Shot &s) { music(s, 0, 8.3f, true); s.w.noteHitMs = s.now - 90; s.w.noteHitDegree = 6; s.w.activeNotePad = PAD_UP; s.w.noteHighlightUntilMs = s.now + 200; s.w.pose = BuddyPose::HappyBounce; });
+    shot("music_quick_and_long", [&](Shot &s) { music(s, 3, 57.5f, true); });
+    shot("music_two_tigers", [&](Shot &s) { music(s, SONG_TWO_TIGERS, 46); });
     shot("music_spell", [&](Shot &s) { music(s); const uint8_t pads[4] = {PAD_RIGHT, PAD_UP, PAD_LEFT, PAD_RIGHT}; s.w.melody = matchSecretMelody(pads, 4); });
-    shot("music_band", [&](Shot &s) { music(s); withFriends(s, 2); s.w.songIdx = 3; s.w.songStep = 3; s.w.coPlayPoses[1] = BuddyPose::SingingNote; s.w.coPlayPoseUntilMs[1] = s.now + 300; s.w.phraseClearUntilMs = s.now + 500; });
+    shot("band_my_melody", [&](Shot &s) { band(s, 2, 1, 0, 33.2f); s.w.noteHitMs = s.now - 60; s.w.noteHitDegree = 5; });
+    shot("band_my_bass", [&](Shot &s) { band(s, 2, 1, 2, 4.6f); });
+    shot("band_two", [&](Shot &s) { band(s, 1, 0, 1, 18.6f); s.w.phraseClearUntilMs = s.now + 500; });
+    shot("band_round", [&](Shot &s) { band(s, 2, 1, SONG_TWO_TIGERS, 29.5f); });
+    shot("band_round_my_turn_comes", [&](Shot &s) { band(s, 2, 2, SONG_TWO_TIGERS, 28.0f); });
+    shot("band_five", [&](Shot &s) { band(s, 4, 2, 3, 3.5f); });
+    shot("band_applause", [&](Shot &s) { band(s, 2, 1, 1, 66); s.w.heartBurstUntilMs = s.now + 900; s.w.phraseClearUntilMs = s.now + 900; s.w.pose = BuddyPose::HappyBounce; });
+    shot("band_waits", [&](Shot &s) { band(s, 2, 0, 0, 16); s.w.bandPlaying = false; s.w.songUntil = 16; s.w.songStep = songStepAt(0, 16); });
 
     // ---- Me ----
     const auto me = [](Shot &s, uint8_t page) { s.w.mode = WorldMode::AlbumCard; s.w.mePage = page; s.w.mePageMs = 1; };

@@ -37,18 +37,6 @@ enum class SoundEffect : uint8_t {
     // Friends
     PeerHelloHarmony,
     PeerGiftRoll,
-    // Melody notes, each with its own chord underneath. Hold = end of a phrase.
-    NoteDo,
-    NoteRe,
-    NoteMi,
-    NoteFa,
-    NoteSol,
-    NoteLa,
-    NoteHighDo,
-    NoteDoHold,
-    NoteReHold,
-    NoteMiHold,
-    NoteSolHold,
     // One tune per secret, in SecretId order
     SecretTiger,
     SecretLamb,
@@ -65,13 +53,25 @@ enum class SoundEffect : uint8_t {
     Count
 };
 
+// One note or chord of a song: the music screen writes its own score while the child plays.
+struct Tone {
+    uint8_t root = 0, mid = 0, top = 0; // MIDI; mid == 0: single note, top == 0: two notes
+    uint8_t level = 0;                  // 0..100
+    uint16_t durMs = 0;                 // until it is completely gone
+    uint16_t delayMs = 0;               // from now on; lets a band play closer together than one frame
+    uint8_t timbre = 0;
+    bool lead = false; // melody: the lead notes before it step back
+};
+
 void soundInit();
 void soundSetVolumeMode(uint8_t mode); // 0 = standard, 1 = soft, 3 = loud (2 = silent, not offered in the UI)
 uint8_t soundGetVolumeMode();
+bool soundQuiet(uint32_t nowMs); // nothing has sounded for a moment
+uint32_t soundLateChunks(); // how often the speaker ran dry since power-on: must stay 0, each one is a click
 void soundSetTimbre(uint8_t timbreIdx); // 0 = kalimba, 1 = velvet piano, 2 = wooden harp, 3 = celesta
-// Sounds layer: a tune keeps going under menu clicks, notes ring into each other and into the notes
-// of a friend. A new menu/pet sound replaces the previous one, a new tune replaces the previous tune.
+// Sounds layer: a tune keeps going under menu clicks, the notes of a song ring into each other. A new menu/pet sound replaces the previous one, a new tune replaces the previous tune.
 void soundPlay(SoundEffect effect, float pitchMul = 1.0f);
 // The same sound coming from a friend: in the friend's instrument, a little softer, never cutting off
-// our own sounds. Melody notes answer one octave higher where that still sounds round.
+// our own sounds.
 void soundPlayFriend(SoundEffect effect, float pitchMul, uint8_t timbreIdx);
+void soundPlayTone(const Tone &tone, uint32_t nowMs); // concert pitch: everybody nearby is in tune

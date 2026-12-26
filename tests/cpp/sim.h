@@ -14,6 +14,13 @@
 
 enum class Btn { Up, Down, Left, Right, A, B };
 
+// A note of a song, at the moment it really sounds.
+struct Heard {
+    uint32_t atMs;
+    Tone tone;
+    uint8_t pitch() const { return tone.top ? tone.top : tone.mid ? tone.mid : tone.root; }
+};
+
 struct Console {
     static constexpr uint32_t FRAME = 20;
 
@@ -32,6 +39,7 @@ struct Console {
     std::map<int, int> sent;   // PeerAction -> how often
     std::map<int, int> played; // SoundEffect -> how often
     std::vector<uint8_t> sentParams;
+    std::vector<Heard> notes;
     std::function<void(Console &)> everyFrame;
 
     static Console adopted(uint32_t dnaSeed = 4321, uint8_t stage = 2) {
@@ -40,6 +48,7 @@ struct Console {
         c.save.dna = generateBuddyDna(dnaSeed);
         c.save.stage = stage;
         c.save.stars = stage >= 3 ? 40 : stage == 2 ? 16 : 1;
+        c.w.selfId = c.id;
         petWorldInit(c.w, c.save, 77, c.now);
         return c;
     }
@@ -52,7 +61,7 @@ struct Console {
     void frame(const std::vector<NearbyPeer> &near) {
         petWorldStep(w, save, btn, sens, near.empty() ? nullptr : near.data(), near.size(), !near.empty(),
                      inbox.empty() ? nullptr : inbox.data(), inbox.size(), 0x0200C0A81E42ULL, 0x9E3779B9U * (now + id), now,
-                     out, commotion);
+                     peerTrackerSyncedClockMs(tracker, now), out, commotion);
         inbox.clear();
         btn.upPressed = btn.downPressed = btn.leftPressed = btn.rightPressed = btn.aPressed = btn.bPressed = false;
         sens.strongShake = sens.shellTapOrBlow = false; // edges, reported once
@@ -62,6 +71,9 @@ struct Console {
         }
         played[static_cast<int>(out.sfx)]++;
         played[static_cast<int>(out.friendSfx)]++;
+        for (uint8_t i = 0; i < out.toneCount; ++i) {
+            notes.push_back({now + out.tones[i].delayMs, out.tones[i]});
+        }
         if (everyFrame) everyFrame(*this);
         now += FRAME;
     }
@@ -122,6 +134,13 @@ struct Console {
     }
     int count(PeerAction a) { return sent[static_cast<int>(a)]; }
     int count(SoundEffect s) { return played[static_cast<int>(s)]; }
+    std::vector<Heard> melody() const { // the leading voice only
+        std::vector<Heard> lead;
+        for (const Heard &h : notes) {
+            if (h.tone.lead) lead.push_back(h);
+        }
+        return lead;
+    }
     bool found(SecretId id) const { return (w.secretsMask & secretBit(id)) != 0U; }
 
 private:
@@ -151,7 +170,19 @@ inline NearbyPeer friendBuddy(uint32_t id, uint32_t dnaSeed) {
 
 // Several consoles that hear each other's beacons.
 struct Table {
+    struct InTheAir {
+        uint32_t dueMs; // of the first console
+        size_t to;
+        ProximityPacket packet;
+        int8_t rssi;
+    };
+    struct Radio {
+        uint8_t adv[31] = {};
+        uint32_t sentMs = 0;
+    };
     std::vector<std::unique_ptr<Console>> seats;
+    std::vector<Radio> radios;
+    std::vector<InTheAir> air;
     double heard = 0.28; // chance that one beacon reaches one listener
     uint32_t rng = 12345;
     // Signal strength from one seat to another; every beacon varies by another 0 to -15 dB.
@@ -161,6 +192,7 @@ struct Table {
         seats.push_back(std::make_unique<Console>(Console::adopted(dnaSeed)));
         Console &c = *seats.back();
         c.id = id;
+        c.w.selfId = id;
         peerTrackerInit(c.tracker, id);
         c.tracker.clockOffsetMs = static_cast<int32_t>(clockLeadMs);
         if (seats.size() > 1) c.now = seats[0]->now;
@@ -170,23 +202,39 @@ struct Table {
         rng = rng * 1664525U + 1013904223U;
         return static_cast<double>(rng >> 8) / 16777216.0;
     }
+    // Like on the consoles: new contents go out at once, the same ones are repeated every 120 ms, and until
+    // the listener looks at them 40 ms go by.
     void step() {
+        const uint32_t clock = seats[0]->now;
+        std::vector<InTheAir> onTheWay;
+        for (const InTheAir &m : air) {
+            if (m.dueMs > clock) {
+                onTheWay.push_back(m);
+                continue;
+            }
+            Console &to = *seats[m.to];
+            const IncomingPeerEvent ev = peerTrackerIngest(to.tracker, m.packet, m.rssi, to.now);
+            if (to.w.socialJoined && ev.valid) to.inbox.push_back(ev);
+        }
+        air = onTheWay;
+        radios.resize(seats.size());
         for (size_t i = 0; i < seats.size(); ++i) {
             Console &c = *seats[i];
             peerTrackerPrune(c.tracker, c.now);
-            // One beacon every 120 ms, everybody at a different moment.
-            const ProximityPacket tx = peerTrackerComposeBeacon(c.tracker, c.save, static_cast<uint8_t>(c.w.pose), c.w.sleeping,
-                                                                c.w.socialJoined, c.now);
-            if ((c.now / Console::FRAME + i * 2U) % 6U != 0U) continue;
+            c.tracker.band = c.w.band;
             uint8_t adv[31];
-            const size_t len = encodeBleAdvPayload(tx, adv);
+            const size_t len = encodeBleAdvPayload(
+                peerTrackerComposeBeacon(c.tracker, c.save, static_cast<uint8_t>(c.w.pose), c.w.sleeping, c.w.socialJoined, c.now), adv);
+            Radio &radio = radios[i];
+            if (std::memcmp(adv, radio.adv, sizeof(adv)) == 0 && c.now - radio.sentMs < 100U + (rng >> 26)) continue;
+            std::memcpy(radio.adv, adv, sizeof(adv));
+            radio.sentMs = c.now;
             for (size_t j = 0; j < seats.size(); ++j) {
                 if (j == i || chance() >= heard) continue;
                 ProximityPacket rx{};
-                if (!decodeBleAdvPayload(adv, len, rx)) continue;
-                Console &to = *seats[j];
-                const IncomingPeerEvent ev = peerTrackerIngest(to.tracker, rx, static_cast<int8_t>(signal(i, j) - static_cast<int>(rng >> 28)), to.now);
-                if (to.w.socialJoined && ev.valid) to.inbox.push_back(ev);
+                if (decodeBleAdvPayload(adv, len, rx)) {
+                    air.push_back({clock + 40U, j, rx, static_cast<int8_t>(signal(i, j) - static_cast<int>(rng >> 28))});
+                }
             }
         }
         for (auto &seat : seats) {

@@ -19,6 +19,23 @@ int peerSlotOf(const PetWorld &w, uint32_t deviceId24) {
     return -1;
 }
 
+// True when this friend was here moments ago: a few lost beacons or a walk around the table are no reunion.
+bool stillAround(PetWorld &w, const NearbyPeer &p, uint32_t now) {
+    FriendSeen *seat = &w.recentlySeen[0];
+    for (FriendSeen &s : w.recentlySeen) {
+        if (s.deviceId24 == p.deviceId24) {
+            const bool same = s.dnaPacked == p.dnaPacked && now - s.lastMs < 180000U;
+            s = FriendSeen{p.deviceId24, p.dnaPacked, now};
+            return same;
+        }
+        if (s.deviceId24 == 0 || (seat->deviceId24 != 0 && now - s.lastMs > now - seat->lastMs)) {
+            seat = &s;
+        }
+    }
+    *seat = FriendSeen{p.deviceId24, p.dnaPacked, now};
+    return false;
+}
+
 void friendPose(Ctx &c, int slot, BuddyPose pose, uint32_t durationMs) {
     if (slot >= 0 && slot < static_cast<int>(MAX_NEARBY_PEERS)) {
         c.w.coPlayPoses[slot] = pose;
@@ -57,73 +74,37 @@ void rememberChord(PetWorld &w, uint32_t fromId, uint32_t now) {
     w.recentChordPeerMs[0] = now;
 }
 
-// Everybody in the band shares one score: a note played by a friend moves my cursor as well.
-// Beacons get lost, so a note further on in the song means "catch up", not "ignore".
-void followFriendsSong(Ctx &c, uint8_t song, uint8_t degree) {
-    PetWorld &w = c.w;
-    if (w.mode != WorldMode::GameMusicEcho) {
-        return;
-    }
-    if (song != w.songIdx) {
-        if (w.songIdx == (song + 1U) % SONG_COUNT && w.songStep <= 2U) {
-            return; // their closing note arriving after I already turned the page
-        }
-        w.songIdx = song;
-        w.songStep = 0;
-    }
-    uint8_t at = w.songStep;
-    if (songNoteAt(song, at).degree != degree) {
-        const bool iJustPlayedIt =
-            w.lastLocalSongNoteMs != 0 && c.now - w.lastLocalSongNoteMs < 1500U &&
-            ((at >= 1U && songNoteAt(song, static_cast<uint8_t>(at - 1U)).degree == degree) ||
-             (at >= 2U && songNoteAt(song, static_cast<uint8_t>(at - 2U)).degree == degree));
-        if (iJustPlayedIt) {
-            return;
-        }
-        uint8_t ahead = 1;
-        while (ahead <= 6U && songNoteAt(song, static_cast<uint8_t>(at + ahead)).degree != degree) {
-            ++ahead;
-        }
-        if (ahead > 6U) {
-            return;
-        }
-        at = static_cast<uint8_t>(at + ahead);
-    }
-    if (songNoteAt(song, at).phraseEnd) {
-        w.phraseClearUntilMs = c.now + 1100U;
-    }
-    w.songStep = static_cast<uint8_t>(at + 1U);
-    if (w.songStep >= songLength(song)) {
-        w.songStep = 0;
-        w.songIdx = static_cast<uint8_t>((song + 1U) % SONG_COUNT);
-        w.phraseClearUntilMs = c.now + 1600U;
-        hearts(c, 1600);
-    }
-}
-
 void hearNote(Ctx &c, const IncomingPeerEvent &ev, int slot) {
     PetWorld &w = c.w;
-    // 0x40: low nibble is a scale degree; 0x80: it is the next note of song (bits 4-5).
+    // 0x40: low nibble is a scale degree (see songbook.h)
     const bool hasDegree = (ev.param & 0x40U) != 0U;
-    const uint8_t degree = hasDegree ? static_cast<uint8_t>(ev.param & 0x0FU) : padToDegree(ev.param & 3U);
+    const uint8_t degree = hasDegree ? std::clamp<uint8_t>(ev.param & 0x0FU, 1U, DEGREE_MAX) : padToDegree(ev.param & 3U);
     friendPose(c, slot, BuddyPose::SingingNote, 750);
     w.lastPeerRxPad = hasDegree ? degreeToPad(degree) : static_cast<uint8_t>(ev.param & 3U);
     w.lastPeerRxPadMs = stamp(c.now);
     rememberChord(w, ev.fromDeviceId24, c.now);
-    if (hasDegree && (ev.param & 0x80U) != 0U) {
-        followFriendsSong(c, static_cast<uint8_t>((ev.param >> 4) & 3U), degree);
+    if (w.sleeping) {
+        return;
     }
-    if (!w.sleeping) {
-        c.out.friendSfx = degreeSound(degree, false); // in the friend's own instrument
-        c.out.friendTimbre = buddyChordTimbre(unpackBuddyDna(ev.fromDnaPacked));
+    // In the friend's own instrument, softer, and an octave higher where that still sounds round. While a
+    // band plays it falls in on the next eighth: beacons take their time.
+    uint32_t at = c.now;
+    Harmony h = harmonyFor(degree);
+    if (w.mode == WorldMode::GameMusicEcho && w.bandPlaying) {
+        const int32_t t = std::max<int32_t>(0, static_cast<int32_t>(c.now - w.songOriginMs));
+        const uint8_t next = static_cast<uint8_t>(std::min<int32_t>(t / static_cast<int32_t>(EIGHTH_MS) + 1, SONG_MAX_EIGHTHS));
+        at = songTimeOf(w, next);
+        h = songHarmonyAt(w.songIdx, next);
     }
+    playNote(c, PartNote{melodyVoicing(degree, h, true), 48, 850}, at, buddyChordTimbre(unpackBuddyDna(ev.fromDnaPacked)), false);
 }
 
 void joinBand(Ctx &c, const IncomingPeerEvent &ev, int slot) {
     PetWorld &w = c.w;
-    const uint8_t song = static_cast<uint8_t>(ev.param & 3U);
+    const uint8_t song = static_cast<uint8_t>((ev.param & 7U) % SONG_COUNT);
     friendPose(c, slot, BuddyPose::DancingSway, 2400);
     if (w.mode == WorldMode::MainStage) {
+        w.dockIdx = DOCK_MUSIC;
         enterMusic(c, song, dockIconX(DOCK_MUSIC));
         playPose(c, BuddyPose::DancingSway, 2200);
         c.out.sfx = SoundEffect::PeerHelloHarmony;
@@ -148,7 +129,8 @@ bool stepSocialHold(Ctx &c) {
         return false;
     }
     const bool leaving = w.socialJoined && c.btn.b && !c.btn.left && !c.btn.a;
-    const bool joining = !w.socialJoined && c.btn.a && !c.btn.b;
+    // On the music screen A held down is the music box.
+    const bool joining = !w.socialJoined && c.btn.a && !c.btn.b && w.mode != WorldMode::GameMusicEcho;
     if (w.mode == WorldMode::ResetConfirm || (!leaving && !joining)) {
         w.socialHoldStartMs = 0;
         w.socialHoldPct = 0;
@@ -183,6 +165,7 @@ bool stepSocialHold(Ctx &c) {
         w.coPlayPeerCount = 0;
         w.soloVisitorActive = false;
         w.flyingGift.active = false;
+        std::fill(std::begin(w.recentlySeen), std::end(w.recentlySeen), FriendSeen{}); // coming back is worth a greeting
         w.bandInviteUntilMs = 0;
         playPose(c, BuddyPose::WavingFriend, 1200);
         say(c, SoundEffect::UiCancel);
@@ -215,9 +198,18 @@ void syncFriends(Ctx &c) {
 
     bool arrived = false;
     bool newFriend = false;
+    if (w.mode != WorldMode::GameMusicEcho) { // music next to us: the notes in the dock beckon
+        for (size_t i = 0; i < count; ++i) {
+            if (c.peers[i].band.inMusic && w.bandInviteUntilMs < c.now + 800U) {
+                w.bandInviteUntilMs = c.now + 800U;
+                w.bandInviteSong = static_cast<uint8_t>(c.peers[i].band.song % SONG_COUNT);
+            }
+        }
+    }
     for (size_t i = 0; i < count; ++i) {
         const NearbyPeer &peer = c.peers[i];
         w.coPlayPeers[i] = peer;
+        const bool back = stillAround(w, peer, c.now);
         int before = -1;
         for (uint8_t j = 0; j < oldCount && before < 0; ++j) {
             if (oldPeers[j].deviceId24 == peer.deviceId24) {
@@ -231,9 +223,12 @@ void syncFriends(Ctx &c) {
                 continue;
             }
         } else {
-            arrived = true;
             w.coPlayPoses[i] = BuddyPose::WavingFriend;
             w.coPlayPoseUntilMs[i] = c.now + 1500U;
+            if (back) {
+                continue;
+            }
+            arrived = true;
         }
         newFriend |= upsertFriendRecord(c.save, peer.deviceId24, peer.dnaPacked, peer.stage);
         c.out.saveDirty = true;
@@ -242,6 +237,7 @@ void syncFriends(Ctx &c) {
         return;
     }
     w.sleeping = false;
+    w.lastActivityMs = c.now;
     w.coPlayGreetingUntilMs = c.now + SYNC_SUPER_PERIOD_MS; // LEDs flash in step on all consoles
     hearts(c, 1800);
     playPose(c, BuddyPose::WavingFriend, 1400);
@@ -490,7 +486,8 @@ void stepHeat(Ctx &c) {
     w.interactionHeat = std::min(w.interactionHeat, 100.0f);
 
     const bool rested = w.lastFireworksMs == 0 || c.now - w.lastFireworksMs > 30000U;
-    if (w.interactionHeat >= 96.0f && w.interactionHeat > before && rested && !w.sleeping &&
+    // A band has its fireworks at the end of the song, all together (world_band.cpp).
+    if (w.interactionHeat >= 96.0f && w.interactionHeat > before && rested && !w.sleeping && !w.bandPlaying &&
         (w.activeSecret == SecretId::None || c.now - w.secretStartMs > 2500U)) {
         startSecret(c, SecretId::FriendFireworks, SecretFrom::Child);
         w.interactionHeat = 70.0f;

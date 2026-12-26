@@ -119,7 +119,7 @@ void a_hug_lasts() {
     Console c = Console::adopted();
     c.sens.tempCelsius = 17.0f;
     c.run(3000);
-    CHECK(c.w.needCue == NeedCue::ChillyHug);
+    CHECK(c.w.needCue == NeedCue::WantHug);
     c.w.dockIdx = DOCK_CARE;
     c.tap(Btn::A);
     int shivering = 0, frames = 0;
@@ -132,10 +132,41 @@ void a_hug_lasts() {
         c.tap(Btn::Left);
     }
     CHECK_EQ(shivering, 0);
-    CHECK(c.w.needCue != NeedCue::ChillyHug);
+    CHECK(c.w.needCue != NeedCue::WantHug);
     // Hours later it may ask again, but shows it only now and then.
     c.everyFrame = nullptr;
     c.run(150000);
+}
+
+// In a warm room it used to ask for a hug never at all.
+void it_misses_you_after_a_while() {
+    Console c = Console::adopted();
+    c.save.fullness = c.save.happiness = 100;
+    int asked = 0, shivering = 0;
+    c.everyFrame = [&](Console &x) {
+        x.save.fullness = x.save.happiness = 100;
+        asked += x.w.needCue == NeedCue::WantHug;
+        shivering += x.w.pose == BuddyPose::ChillyShiver;
+    };
+    for (int i = 0; i < 9; ++i) { // somebody plays, but nobody cuddles
+        c.run(60000);
+        c.tap(Btn::Left);
+    }
+    CHECK_EQ(asked, 0);
+    for (int i = 0; i < 2; ++i) {
+        c.run(60000);
+        c.tap(Btn::Left);
+    }
+    CHECK(c.w.needCue == NeedCue::WantHug);
+    CHECK_EQ(shivering, 0); // it is not cold
+    c.w.dockIdx = DOCK_CARE;
+    c.tap(Btn::A);
+    asked = 0;
+    for (int i = 0; i < 9; ++i) {
+        c.run(60000);
+        c.tap(Btn::Left);
+    }
+    CHECK_EQ(asked, 0);
 }
 
 // Defect 7: in a dim room the waking Buddy looked asleep most of the time.
@@ -168,6 +199,15 @@ void it_sleeps_when_tucked_in_or_left_alone() {
     CHECK_EQ(c.w.dockIdx, DOCK_SLEEP); // the button that woke it does nothing else
     c.run(200000);
     CHECK(c.w.sleeping);
+    // Put down in the middle of a game it goes home by itself and takes its nap there.
+    for (uint8_t item : {DOCK_FEED, DOCK_MUSIC}) {
+        c.tap(Btn::B);
+        c.w.dockIdx = item;
+        c.tap(Btn::A);
+        CHECK(c.w.mode != Mode::MainStage);
+        c.run(200000);
+        CHECK(c.w.mode == Mode::MainStage && c.w.sleeping);
+    }
 }
 
 void peekaboo_and_warm_hands() {
@@ -249,38 +289,167 @@ void feeding_game() {
 
 // ---- Music ----
 
+// Melody notes of a song as MIDI, in order.
+std::vector<int> tuneOf(uint8_t song) {
+    std::vector<int> tune;
+    for (uint8_t i = 0; i < songLength(song); ++i) {
+        const SongNote n = songNoteAt(song, i);
+        const Voicing v = melodyVoicing(n.degree, songHarmonyAt(song, n.at));
+        tune.push_back(v.top ? v.top : v.mid ? v.mid : v.root);
+    }
+    return tune;
+}
+
+void check_melody(const std::vector<Heard> &heard, uint8_t song, size_t from = 0) {
+    const std::vector<int> tune = tuneOf(song);
+    CHECK(heard.size() >= from + tune.size());
+    for (size_t i = 0; i < tune.size() && from + i < heard.size(); ++i) CHECK_EQ(heard[from + i].pitch(), tune[i]);
+}
+
+// Somebody who takes her time: every press brings the next note, and the song waits in between.
 void pressing_a_plays_whole_songs() {
     Console c = Console::adopted();
     openMusic(c);
-    const uint8_t opening[14] = {1, 1, 5, 5, 6, 6, 5, 4, 4, 3, 3, 2, 2, 1};
-    for (int n = 0; n < songLength(0); ++n) {
-        const SoundEffect heard = c.tap(Btn::A, 160);
-        if (n < 14) CHECK(heard == degreeSound(opening[n], n == 6 || n == 13));
+    c.notes.clear();
+    int presses = 0;
+    while (c.w.songIdx == 0 && presses < 100) {
+        const size_t before = c.melody().size();
+        c.press(Btn::A);
+        CHECK_EQ(c.melody().size(), before + 1);
+        if (c.melody().size() > before) CHECK(c.now - c.melody().back().atMs <= 40); // at once
+        c.run(1400);
+        ++presses;
         CHECK(c.w.activeSecret == SecretId::None); // nothing ever interrupts the song
+        CHECK(c.w.songIdx == 1 || c.w.songSounded == c.w.songUntil);
     }
+    CHECK_EQ(presses, songLength(0));
+    check_melody(c.melody(), 0);
     CHECK_EQ(c.w.songIdx, 1); // straight on to the next one
     CHECK_EQ(c.w.songStep, 0);
-    CHECK(c.tap(Btn::A) == SoundEffect::NoteMi);
-    CHECK_EQ(c.count(PeerAction::SingNote), songLength(0) + 1);
+    CHECK_EQ(c.count(PeerAction::SingNote), songLength(0));
+    c.press(Btn::A);
+    CHECK_EQ(c.melody().back().pitch(), 76); // Freude, ...
+}
+
+// Measured on the consoles: children press A four or five times a second. The song used to be over in nine
+// seconds; now it keeps its time, and the presses in between sprinkle bells over it.
+void mashing_a_keeps_the_beat() {
+    for (uint32_t gap : {100U, 140U, 200U, 220U, 260U, 320U}) {
+        Console c = Console::adopted();
+        openMusic(c);
+        c.notes.clear();
+        int presses = 0;
+        while (c.w.songIdx == 0 && presses < 400) {
+            const size_t before = c.notes.size();
+            c.down(Btn::A);
+            c.step();
+            c.step();
+            c.release(Btn::A);
+            c.run(gap - 40);
+            ++presses;
+            // Something always sounds in answer: a bell, or the note the press was meant for.
+            CHECK(c.notes.size() > before || std::abs(int(c.melody().back().atMs - (c.now - gap))) <= 80);
+        }
+        const std::vector<Heard> tune = c.melody();
+        check_melody(tune, 0);
+        for (size_t i = 1; i < tune.size() && i < songLength(0); ++i) {
+            const int length = static_cast<int>(tune[i].atMs - tune[i - 1].atMs), written = songNoteAt(0, static_cast<uint8_t>(i - 1)).eighths * 300;
+            CHECK(std::abs(length - written) <= 62);
+        }
+        if (gap == 220) std::printf("  %d presses, %.1f s for 28.8 s of music, %zu bells\n", presses,
+                                    (tune.back().atMs - tune.front().atMs + 1200) / 1000.0, c.notes.size() - tune.size());
+    }
+}
+
+// Tapping along with the music, not exactly in time.
+void tapping_along_keeps_the_time_of_the_child() {
+    for (uint32_t gap : {520U, 600U, 700U, 900U}) {
+        Console c = Console::adopted();
+        openMusic(c);
+        c.notes.clear();
+        uint32_t r = gap;
+        for (int i = 0; i < 24; ++i) {
+            r = r * 1664525U + 1013904223U;
+            c.press(Btn::A);
+            c.run(gap - 20 + ((r >> 28) % 5) * 20 - 40);
+        }
+        const std::vector<Heard> tune = c.melody();
+        const std::vector<int> want = tuneOf(0);
+        CHECK(tune.size() >= 18);
+        for (size_t i = 0; i < tune.size(); ++i) CHECK_EQ(tune[i].pitch(), want[i]);
+    }
+}
+
+// The quick notes belong to the beat before them: a child who taps the beat hears the song as it is written.
+void one_press_brings_a_whole_beat() {
+    Console c = Console::adopted();
+    c.w.songIdx = 3; // Jasmine
+    openMusic(c);
+    c.notes.clear();
+    for (int i = 0; i < 4; ++i) {
+        c.press(Btn::A);
+        c.run(580);
+    }
+    const std::vector<Heard> tune = c.melody();
+    CHECK_EQ(tune.size(), 7);
+    const uint32_t at[7] = {0, 600, 900, 1200, 1500, 1800, 2100};
+    for (size_t i = 0; i < 7 && i < tune.size(); ++i) CHECK(std::abs(int(tune[i].atMs - tune[0].atMs) - int(at[i])) <= 20);
+    // And the music box plays underneath, softer.
+    int under = 0;
+    for (const Heard &h : c.notes) {
+        under += h.tone.lead ? 0 : 1;
+        if (!h.tone.lead) CHECK(h.tone.level <= 40);
+    }
+    CHECK_EQ(under, 8);
+}
+
+void holding_a_is_a_music_box() {
+    Console c = Console::adopted();
+    openMusic(c);
+    c.notes.clear();
+    c.down(Btn::A);
+    c.run(31000); // Twinkle takes 28.8 s, and on it goes
+    c.release(Btn::A);
+    CHECK_EQ(c.w.songIdx, 1);
+    const std::vector<Heard> tune = c.melody();
+    check_melody(tune, 0);
+    CHECK(tune.size() > songLength(0));
+    CHECK_EQ(tune[songLength(0)].atMs - tune[0].atMs, 28800);
+    const size_t sounded = c.notes.size();
+    c.run(5000);
+    CHECK(c.notes.size() <= sounded + 3); // let go: it finishes the beat and waits
 }
 
 void wrong_arrows_are_music_too() {
     Console c = Console::adopted();
     openMusic(c);
+    c.notes.clear();
     CHECK_EQ(c.w.songStep, 0); // expects Do = DOWN
     c.press(Btn::Left);
-    CHECK(c.out.sfx == SoundEffect::NoteRe);
+    CHECK_EQ(c.notes.back().pitch(), 74); // Re
     CHECK(c.out.txPeerAction == PeerAction::SingNote);
     CHECK_EQ(c.out.txPeerParam, 0x40 | 2);
     CHECK_EQ(c.w.songStep, 0);
     CHECK(c.w.pose == BuddyPose::SingingNote);
     c.run(300);
     c.press(Btn::Down);
-    CHECK(c.out.sfx == SoundEffect::NoteDo);
-    CHECK_EQ(c.out.txPeerParam, 0x40 | 0x80 | 1);
+    CHECK_EQ(c.melody().back().pitch(), 72);
+    CHECK_EQ(c.out.txPeerParam, 0x40 | 1);
     CHECK_EQ(c.w.songStep, 1);
     CHECK(c.w.pose == BuddyPose::HappyBounce);
     CHECK_EQ(c.w.noteHitDegree, 1);
+    // The right arrows play a whole song as well, as fast or as slow as the child likes.
+    int guard = 0;
+    while (c.w.songIdx == 0 && ++guard < 200) {
+        if (c.w.songStep >= songLength(0)) {
+            c.step();
+            continue;
+        }
+        const uint8_t pad = degreeToPad(songNoteAt(0, c.w.songStep).degree);
+        c.run(guard % 2 ? 260 : 700);
+        play(c, {pad});
+    }
+    CHECK(guard < 200);
 }
 
 // ---- Me ----
@@ -580,7 +749,7 @@ void random_play_never_breaks_it() {
             c.run(20 + rnd(300));
             const PetWorld &w = c.w;
             const bool sane = w.dockIdx < DOCK_COUNT && w.mePage < ME_PAGE_COUNT && w.stickerCursor < SECRET_COUNT &&
-                              w.songIdx < SONG_COUNT && w.songStep < songLength(w.songIdx) && w.buddyX > 0.0f && w.buddyX < 160.0f &&
+                              w.songIdx < SONG_COUNT && w.songStep <= songLength(w.songIdx) && w.songSounded <= w.songUntil && w.songUntil <= SONG_MAX_EIGHTHS && w.buddyX > 0.0f && w.buddyX < 160.0f &&
                               w.fedBerryCount <= w.targetBerryCount && w.targetBerryCount <= MAX_ORDER_LEN && w.moleSpot < MOLE_SPOTS &&
                               w.interactionHeat >= 0.0f && w.interactionHeat <= 100.0f && w.partyCodeStep < 6 &&
                               w.melodyLen <= sizeof(w.melodyBuf) && c.save.fullness <= 100 && c.save.happiness <= 100 &&
@@ -600,12 +769,17 @@ int main() {
     RUN(buttons_at_home);
     RUN(growing_up_takes_real_play);
     RUN(a_hug_lasts);
+    RUN(it_misses_you_after_a_while);
     RUN(a_dim_room_makes_it_yawn_not_sleep);
     RUN(it_sleeps_when_tucked_in_or_left_alone);
     RUN(peekaboo_and_warm_hands);
     RUN(it_grows_up_and_never_shrinks);
     RUN(feeding_game);
     RUN(pressing_a_plays_whole_songs);
+    RUN(mashing_a_keeps_the_beat);
+    RUN(tapping_along_keeps_the_time_of_the_child);
+    RUN(one_press_brings_a_whole_beat);
+    RUN(holding_a_is_a_music_box);
     RUN(wrong_arrows_are_music_too);
     RUN(me_pages_and_volume);
     RUN(a_found_sticker_replays_its_show);

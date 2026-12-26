@@ -67,7 +67,8 @@ def render_screens(work_dir, out_dir=None):
 
 
 def render_sounds(work_dir, out_dir):
-    binary = build([ROOT / "tools" / "sounds" / "render_sounds.cpp", *SOUND], Path(work_dir) / "render_sounds")
+    binary = build([ROOT / "tools" / "sounds" / "render_sounds.cpp", *SOUND, *GAME], Path(work_dir) / "render_sounds",
+                   [f"-I{ROOT / 'tests' / 'cpp'}"])  # the simulated consoles of the tests play the songs
     subprocess.run([str(binary), str(out_dir)], check=True)
 
 
@@ -116,7 +117,7 @@ def contact_sheet(files, out, columns=5, shrink=2, gap=8):
 SHEETS = {
     "sheet_1_home": ("egg_", "hatched", "home_", "wipe_"),
     "sheet_2_friends": ("duo", "trio", "five_", "visitor"),
-    "sheet_3_games": ("feed", "music"),
+    "sheet_3_games": ("feed", "music", "band_"),
     "sheet_4_me": ("me_", "reset_", "sticker_", "hint_"),
     "sheet_5_secrets": ("secret_",),
     "sheet_6_buddies": ("species_",),

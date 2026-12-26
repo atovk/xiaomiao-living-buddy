@@ -21,6 +21,7 @@ public:
     static constexpr int32_t PWM_CENTER = 1024;    // 11 bit
     static constexpr uint8_t MAX_SOUNDING = 7;
     static constexpr uint8_t MAX_VOICES = MAX_SOUNDING + 3; // the rest are fading out
+    static constexpr uint8_t MAX_CUES = 12;
 
     struct Stats {
         uint32_t frames = 0;
@@ -36,6 +37,7 @@ public:
 
     void setVolumeMode(uint8_t mode) { volumeMode_ = mode; }
     void play(SoundEffect effect, float pitchMul, uint8_t timbre, bool fromFriend = false);
+    void playTone(const Tone &tone, uint32_t delayFrames = 0);
     // Renders BLOCK frames: mono samples for I2S and duty values for the PWM speaker.
     void render(int16_t *i2s, uint16_t *duty);
     bool idle() const;
@@ -52,7 +54,8 @@ private:
     struct Voice {
         bool active = false;
         bool fading = false;
-        Score::Layer layer = Score::Note;
+        bool lead = false;
+        Score::Layer layer = Score::Song;
         ScoreNote::Kind kind = ScoreNote::Pluck;
         uint8_t timbre = 0;
         uint8_t oscCount = 0;
@@ -81,14 +84,22 @@ private:
         uint8_t timbre = 0;
     };
 
-    void startVoice(const ScoreNote &n, Score::Layer layer, float pitch, float gain, uint8_t timbre);
+    struct Cue { // a tone that is still to come
+        Tone tone;
+        uint32_t frames = 0;
+        bool waiting = false;
+    };
+
+    void startTone(const Tone &tone);
+    void startVoice(const ScoreNote &n, Score::Layer layer, float pitch, float gain, uint8_t timbre, bool lead = false);
     void fadeOut(Voice &v, uint32_t ms);
     Voice *freeVoice();
     void stepEnvelope(Voice &v);
     void mixVoice(Voice &v, float master, float *mix);
 
     Voice voices_[MAX_VOICES];
-    Track tracks_[Score::Note]; // Fx, Tune, Friend
+    Track tracks_[Score::Song]; // Fx, Tune, Friend
+    Cue cues_[MAX_CUES];
     uint8_t volumeMode_ = 0;
     float drive_ = -1.0f;
     float swing_ = 0.0f;

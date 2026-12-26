@@ -52,6 +52,10 @@ void stepStatDrift(Ctx &c) {
 }
 
 void stepScreens(Ctx &c) {
+    // Put down in the middle of a game: go home, so that the Buddy can take its nap.
+    if (c.w.mode != WorldMode::MainStage && c.now - c.w.lastActivityMs >= 120000U) {
+        goHome(c);
+    }
     switch (c.w.mode) {
     case WorldMode::GameFeedCount:
         stepFeed(c);
@@ -74,9 +78,12 @@ void stepScreens(Ctx &c) {
 } // namespace
 
 void petWorldInit(PetWorld &world, const PersistentSave &save, uint32_t seedSalt, uint32_t nowMs) {
+    const uint32_t selfId = world.selfId;
     world = PetWorld{};
+    world.selfId = selfId;
     world.rngState = seedSalt ^ 0xA55A3C3CU ^ (nowMs + 17U);
     world.lastActivityMs = nowMs;
+    world.lastCuddleMs = nowMs;
     world.lastStatDecayMs = nowMs;
     world.lastStepMs = nowMs;
     world.nextAnticMs = nowMs + 9000U;
@@ -90,7 +97,7 @@ uint8_t needCueDockIndex(NeedCue cue) {
         return DOCK_FEED;
     case NeedCue::WantMusic:
         return DOCK_MUSIC;
-    case NeedCue::ChillyHug:
+    case NeedCue::WantHug:
         return DOCK_CARE;
     case NeedCue::SleepyMoon:
         return DOCK_SLEEP;
@@ -118,11 +125,12 @@ void petWorldStep(
     uint64_t efuseMac,
     uint32_t hwTrng,
     uint32_t nowMs,
+    uint32_t syncMs,
     PetWorldOutput &out,
     const AmbientCommotion &commotion) {
     out = PetWorldOutput{};
     Ctx c{w,          save,           buttons,  sensors, coPlayPeers, coPlayPeerCount, radarNearby,
-          peerEvents, peerEventCount, efuseMac, hwTrng,  nowMs,       out,             commotion};
+          peerEvents, peerEventCount, efuseMac, hwTrng,  nowMs,       syncMs,          out,        commotion};
 
     if (w.lastStepMs != 0 && nowMs > w.lastStepMs) {
         c.dt = static_cast<float>(std::min<uint32_t>(100U, nowMs - w.lastStepMs)) / 33.0f;
@@ -162,10 +170,12 @@ void petWorldStep(
     stepFriendPoses(c);
     stepSecrets(c);
     out.ledMode = ambientLed(c);
+    out.ledClockMs = syncMs;
     if (joinedFlipped) {
         w.pose = w.timedPose; // the wave / bounce that answers the 5 s hold
     } else {
         stepScreens(c);
     }
     stepHeat(c);
+    w.band = bandNews(c);
 }

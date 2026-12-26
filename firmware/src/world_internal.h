@@ -18,6 +18,7 @@ struct Ctx {
     uint64_t efuseMac;
     uint32_t hwTrng;
     uint32_t now;
+    uint32_t sync;
     PetWorldOutput &out;
     const AmbientCommotion &commotion;
 
@@ -39,6 +40,8 @@ void playPose(Ctx &c, BuddyPose pose, uint32_t durationMs);
 void say(Ctx &c, SoundEffect sfx); // in the Buddy's own voice pitch
 void clickStep(Ctx &c, int index);  // menu step: climbs the pentatonic scale from left to right
 void hearts(Ctx &c, uint32_t durationMs);
+// A note of a song. `atMs` may lie a little ahead: it will sound exactly then.
+void playNote(Ctx &c, const PartNote &p, uint32_t atMs, uint8_t timbre, bool lead);
 void releaseHolds(PetWorld &w); // the press that got us here must not count again as a tap or hold
 void changeMode(Ctx &c, WorldMode mode, int originX, bool leaving = false);
 void goHome(Ctx &c);
@@ -69,6 +72,19 @@ void enterFeed(Ctx &c);
 void enterMusic(Ctx &c, uint8_t songIdx, int originX);
 void enterMe(Ctx &c);
 void fallAsleep(Ctx &c, bool byChild);
+
+// ---- Songs (world_music.cpp, world_band.cpp) ----
+constexpr uint32_t SONG_AHEAD_MS = 80; // notes go to the synthesizer this long before they are due
+inline uint32_t songTimeOf(const PetWorld &w, uint8_t eighth) { return w.songOriginMs + eighth * EIGHTH_MS; }
+inline int32_t msUntil(const Ctx &c, uint32_t whenMs) { return static_cast<int32_t>(whenMs - c.now); }
+uint8_t myTimbre(const Ctx &c);
+PartNote melodyNote(const SongNote &n, Harmony h);
+void showNote(Ctx &c, const SongNote &n, uint32_t atMs); // ring, sparks, cheer at the end of a phrase
+void turnPage(Ctx &c, uint8_t songIdx);
+void sprinkle(Ctx &c, Harmony h); // the answer to a press between the beats
+void playFreeNote(Ctx &c, uint8_t degree, Harmony h);
+bool stepBand(Ctx &c, uint8_t arrow); // false: nobody else is on the music screen
+BandState bandNews(const Ctx &c);
 
 // ---- Social (world_social.cpp) ----
 bool stepSocialHold(Ctx &c); // true on the frame the joined state flips

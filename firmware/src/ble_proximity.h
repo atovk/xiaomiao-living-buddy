@@ -35,6 +35,17 @@ struct AmbientCommotion {
     uint8_t pairedPeers = 0;
 };
 
+// Music screen: where a console is in its song. With the shared clock this is all the others need to play
+// along; every beacon says it again, so it does not matter that most of them get lost.
+struct BandState {
+    bool inMusic = false;
+    bool playing = false; // false: waiting at the beginning of `block`
+    bool keen = false;    // a child has been pressing here: the song goes on after this phrase
+    uint8_t song = 0;     // 0..7
+    uint8_t block = 0;    // 0..15, bars of 8 eighths
+    uint8_t offset = 0;   // 0..15, eighth of the shared clock on which the song began
+};
+
 struct ProximityPacket {
     uint8_t protoVer = BLE_BUDDY_PROTO_VER;
     uint32_t deviceId24 = 0;
@@ -50,6 +61,8 @@ struct ProximityPacket {
     uint32_t targetId24 = 0; // 0 = broadcast to all nearby peers
     uint8_t friendsMet = 0;
     bool socialOptOut = false; // true when player held B >5s to exit social co-play
+    uint8_t phaseFine = 0;     // two more bits for the clock stamp in actParam
+    BandState band{};
 };
 
 struct NearbyPeer {
@@ -70,6 +83,7 @@ struct NearbyPeer {
     uint8_t lastObservedActSeq = 0;
     uint8_t lastObservedMood = 0;
     uint32_t lastMoodBuzzMs = 0;
+    BandState band{}; // as of lastSeenMs
 };
 
 struct IncomingPeerEvent {
@@ -96,10 +110,12 @@ struct PeerTracker {
     uint8_t pendingActParam = 0;
     uint32_t pendingTargetId24 = 0;
     uint32_t pendingSinceMs = 0;
+    BandState band{}; // what the music screen wants to be known
     int32_t clockOffsetMs = 0;
     uint8_t fastSyncPulses = 4;
     bool phaseWindowOpen = false; // the beacon carries a fresh clock stamp right now
     uint8_t phaseByte = 0;
+    uint8_t phaseFine = 0;
     uint32_t phaseStampMs = 0;
     float buzzEnergy = 0.0f;
     AmbientBuzzKind buzzKind = AmbientBuzzKind::None;
@@ -131,7 +147,6 @@ bool peerTrackerAnyRadarNearby(const PeerTracker &tracker);
 uint8_t peerTrackerCloseCount(const PeerTracker &tracker);
 AmbientCommotion peerTrackerGetCommotion(const PeerTracker &tracker);
 uint32_t peerTrackerSyncedClockMs(const PeerTracker &tracker, uint32_t nowMs);
-uint8_t encodeSyncPhaseParam(uint32_t syncedClockMs);
 void peerTrackerCycleSelected(PeerTracker &tracker, int8_t delta);
 // What this console advertises at this moment.
 ProximityPacket peerTrackerComposeBeacon(

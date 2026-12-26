@@ -25,6 +25,11 @@ constexpr uint32_t TX_ACTION_HOLD_MS = 1650;
 // therefore left on the air at least this long before a less important one may take its place.
 constexpr uint32_t TX_GUARD_MS = 700;
 constexpr uint32_t TX_PENDING_MAX_MS = 1500;
+// A clock stamp is taken off the air before the advertisement would be repeated (every 100 ms or more), so
+// every stamp that is heard is fresh. Its age when the listener's next frame looks at it was measured on three
+// consoles: with 20 ms here the followers were 25 ms behind the one that keeps the time.
+constexpr uint32_t STAMP_ON_AIR_MS = 80;
+constexpr uint32_t STAMP_AGE_MS = 44;
 
 } // namespace
 
@@ -43,9 +48,9 @@ uint8_t computePacketCrc8(const uint8_t *data, size_t len) {
     return crc;
 }
 
-// Total BLE Legacy Adv PDU = 25 bytes (strictly <= 31-byte BLE 4.2 limit):
+// Total BLE Legacy Adv PDU = 27 bytes (strictly <= 31-byte BLE 4.2 limit):
 //   [0..2]  Flags AD (len=2, type=0x01, flags=0x06)
-//   [3]     Mfg AD len = 21 (1 type + 2 company + 18 payload)
+//   [3]     Mfg AD len = 23 (1 type + 2 company + 20 payload)
 //   [4]     Mfg AD type = 0xFF
 //   [5..6]  Company ID 0x584D little-endian (0x4D, 0x58)
 //   [7]     protoVer (0x01)
@@ -58,14 +63,17 @@ uint8_t computePacketCrc8(const uint8_t *data, size_t len) {
 //   [19]    actParam
 //   [20..22]targetId24 (24-bit LE)
 //   [23]    friendsMet
-//   [24]    crc8 over bytes [5..23]
+//   [24]    band: [0..2]=song, [3]=playing, [4..7]=block
+//   [25]    band: [0..3]=offset, [4]=keen, [5]=inMusic; [6..7]=fine bits of a clock stamp
+//   [26]    crc8 over bytes [5..25]
+// Older firmware sends the same without the two band bytes.
 size_t encodeBleAdvPayload(const ProximityPacket &pkt, uint8_t outAdv[31]) {
     std::memset(outAdv, 0, 31);
     outAdv[0] = 0x02;
     outAdv[1] = 0x01;
     outAdv[2] = 0x06;
 
-    outAdv[3] = 21;
+    outAdv[3] = 23;
     outAdv[4] = 0xFF;
     outAdv[5] = static_cast<uint8_t>(BLE_BUDDY_COMPANY_ID & 0xFFU);
     outAdv[6] = static_cast<uint8_t>((BLE_BUDDY_COMPANY_ID >> 8) & 0xFFU);
@@ -103,8 +111,11 @@ size_t encodeBleAdvPayload(const ProximityPacket &pkt, uint8_t outAdv[31]) {
     outAdv[21] = static_cast<uint8_t>((pkt.targetId24 >> 8) & 0xFFU);
     outAdv[22] = static_cast<uint8_t>((pkt.targetId24 >> 16) & 0xFFU);
     outAdv[23] = static_cast<uint8_t>((pkt.friendsMet & 0x3FU) | (pkt.socialOptOut ? 0x80U : 0x00U));
-    outAdv[24] = computePacketCrc8(&outAdv[5], 19);
-    return 25;
+    outAdv[24] = static_cast<uint8_t>((pkt.band.song & 0x07U) | (pkt.band.playing ? 0x08U : 0U) | (pkt.band.block << 4));
+    outAdv[25] = static_cast<uint8_t>((pkt.band.offset & 0x0FU) | (pkt.band.keen ? 0x10U : 0U) | (pkt.band.inMusic ? 0x20U : 0U) |
+                                      (pkt.phaseFine << 6));
+    outAdv[26] = computePacketCrc8(&outAdv[5], 21);
+    return 27;
 }
 
 bool decodeBleAdvPayload(const uint8_t *adv, size_t len, ProximityPacket &outPkt) {
@@ -119,16 +130,17 @@ bool decodeBleAdvPayload(const uint8_t *adv, size_t len, ProximityPacket &outPkt
             break;
         }
         const uint8_t adType = adv[idx + 1];
-        if (adType == 0xFF && adLen == 21) {
-            const uint8_t *mfg = &adv[idx + 2]; // 20 bytes: [0..1]=company, [2..18]=payload, [19]=crc8
+        if (adType == 0xFF && (adLen == 21 || adLen == 23)) {
+            const uint8_t *mfg = &adv[idx + 2]; // [0..1]=company, [2..18]=payload, [19..20]=band, last=crc8
+            const size_t crcAt = adLen - 2U;
             const uint16_t company =
                 static_cast<uint16_t>(mfg[0]) | (static_cast<uint16_t>(mfg[1]) << 8);
             if (company != BLE_BUDDY_COMPANY_ID) {
                 idx += 1 + adLen;
                 continue;
             }
-            const uint8_t expectedCrc = computePacketCrc8(mfg, 19);
-            if (mfg[19] != expectedCrc || mfg[2] != BLE_BUDDY_PROTO_VER) {
+            const uint8_t expectedCrc = computePacketCrc8(mfg, crcAt);
+            if (mfg[crcAt] != expectedCrc || mfg[2] != BLE_BUDDY_PROTO_VER) {
                 return false;
             }
 
@@ -157,6 +169,15 @@ bool decodeBleAdvPayload(const uint8_t *adv, size_t len, ProximityPacket &outPkt
                                 (static_cast<uint32_t>(mfg[17]) << 16);
             outPkt.friendsMet = mfg[18] & 0x3FU;
             outPkt.socialOptOut = (mfg[18] & 0x80U) != 0U;
+            if (adLen == 23) {
+                outPkt.band.song = mfg[19] & 0x07U;
+                outPkt.band.playing = (mfg[19] & 0x08U) != 0U;
+                outPkt.band.block = mfg[19] >> 4;
+                outPkt.band.offset = mfg[20] & 0x0FU;
+                outPkt.band.keen = (mfg[20] & 0x10U) != 0U;
+                outPkt.band.inMusic = (mfg[20] & 0x20U) != 0U;
+                outPkt.phaseFine = mfg[20] >> 6;
+            }
             return outPkt.deviceId24 != 0;
         }
         idx += 1 + adLen;
@@ -176,12 +197,6 @@ uint32_t peerTrackerSyncedClockMs(const PeerTracker &tracker, uint32_t nowMs) {
         return static_cast<uint32_t>(mod < 0 ? mod + static_cast<int64_t>(SYNC_SUPER_PERIOD_MS) : mod);
     }
     return static_cast<uint32_t>(shifted);
-}
-
-uint8_t encodeSyncPhaseParam(uint32_t syncedClockMs) {
-    const uint32_t phase = syncedClockMs % SYNC_SUPER_PERIOD_MS;
-    const uint8_t slot128 = static_cast<uint8_t>((phase * 128U) / SYNC_SUPER_PERIOD_MS) & 0x7FU;
-    return static_cast<uint8_t>(0x80U | slot128);
 }
 
 IncomingPeerEvent peerTrackerIngest(
@@ -237,6 +252,7 @@ IncomingPeerEvent peerTrackerIngest(
     peer.stage = rx.stage == 0 ? 1 : rx.stage;
     peer.mood = rx.mood;
     peer.sleeping = rx.sleeping;
+    peer.band = rx.band;
     peer.lastSeenMs = nowMs;
     if (peer.seenPackets < 250) {
         peer.seenPackets++;
@@ -331,7 +347,7 @@ IncomingPeerEvent peerTrackerIngest(
         peer.lastObservedMood = rx.mood;
     }
 
-    // Bio-inspired Multi-Node Kuramoto firefly phase synchronization on fresh (<130ms) beacons.
+    // Firefly phase synchronization: every console follows the clock of the lowest id it can hear.
     // Opted-out solo consoles neither pull nor act as Grandmaster for the joined social circle.
     if (!rx.socialOptOut && rx.actType == PeerAction::None && (rx.actParam & 0x80U) != 0U) {
         uint32_t clusterMinId = tracker.localId24;
@@ -344,10 +360,8 @@ IncomingPeerEvent peerTrackerIngest(
         }
 
         if (clusterMinId != tracker.localId24) {
-            const uint32_t rxSlot = static_cast<uint32_t>(rx.actParam & 0x7FU);
-            // +50ms compensates average BLE advertising + scan window propagation delay
-            const uint32_t peerPhase =
-                ((rxSlot * SYNC_SUPER_PERIOD_MS) / 128U + 50U) % SYNC_SUPER_PERIOD_MS;
+            const uint32_t rxSlot = (static_cast<uint32_t>(rx.actParam & 0x7FU) << 2) | rx.phaseFine; // of 512
+            const uint32_t peerPhase = ((rxSlot * SYNC_SUPER_PERIOD_MS) / 512U + STAMP_AGE_MS) % SYNC_SUPER_PERIOD_MS;
             const uint32_t localPhase = peerTrackerSyncedClockMs(tracker, nowMs) % SYNC_SUPER_PERIOD_MS;
 
             int32_t err = static_cast<int32_t>(peerPhase) - static_cast<int32_t>(localPhase);
@@ -358,10 +372,12 @@ IncomingPeerEvent peerTrackerIngest(
                 err += static_cast<int32_t>(SYNC_SUPER_PERIOD_MS);
             }
 
-            // 60% pull directly to cluster Grandmaster; 15% intermediate pull to any lower-ID relay
+            // Straight to the time of the cluster Grandmaster; a 15% pull to any lower-ID relay. Once in step
+            // only a gentle 25%: a stamp is good to about 15 ms, and a band hears it when the clock jitters.
+            const bool inStep = err > -80 && err < 80;
             const int32_t num = (rx.deviceId24 == clusterMinId)
-                                    ? 12
-                                    : ((rx.deviceId24 < tracker.localId24) ? 3 : 0);
+                                    ? (inStep ? 5 : 20)
+                                    : ((rx.deviceId24 < tracker.localId24) ? (inStep ? 1 : 3) : 0);
             tracker.clockOffsetMs += (err * num) / 20;
         }
     }
@@ -600,15 +616,16 @@ ProximityPacket peerTrackerComposeBeacon(
     if (!socialJoined || acting) {
         tracker.phaseWindowOpen = false;
     } else if (tracker.phaseWindowOpen) {
-        // One advertising interval only, so a stamp that is still on the air is never stale.
-        tracker.phaseWindowOpen = nowMs - tracker.phaseStampMs < 130U;
+        tracker.phaseWindowOpen = nowMs - tracker.phaseStampMs < STAMP_ON_AIR_MS;
     } else {
         const bool anyPeer = peerTrackerAnyRadarNearby(tracker) || peerTrackerCloseCount(tracker) > 0;
-        const uint32_t intervalMs = (tracker.fastSyncPulses > 0) ? 420U : (anyPeer ? 1800U : 3600U);
+        const uint32_t intervalMs = (tracker.fastSyncPulses > 0) ? 420U : (tracker.band.inMusic ? 900U : anyPeer ? 1800U : 3600U);
         if (tracker.phaseStampMs == 0 || nowMs - tracker.phaseStampMs >= intervalMs) {
             tracker.phaseWindowOpen = true;
             tracker.phaseStampMs = nowMs;
-            tracker.phaseByte = encodeSyncPhaseParam(peerTrackerSyncedClockMs(tracker, nowMs));
+            const uint32_t slot = (peerTrackerSyncedClockMs(tracker, nowMs) % SYNC_SUPER_PERIOD_MS) * 512U / SYNC_SUPER_PERIOD_MS;
+            tracker.phaseByte = static_cast<uint8_t>(0x80U | (slot >> 2));
+            tracker.phaseFine = slot & 3U;
             if (tracker.fastSyncPulses > 0) {
                 tracker.fastSyncPulses--;
             }
@@ -627,9 +644,13 @@ ProximityPacket peerTrackerComposeBeacon(
     tx.actSeq = acting ? tracker.txActSeq : 0;
     tx.actType = tracker.txActType;
     tx.actParam = acting ? tracker.txActParam : (tracker.phaseWindowOpen ? tracker.phaseByte : 0U);
+    tx.phaseFine = !acting && tracker.phaseWindowOpen ? tracker.phaseFine : 0U;
     tx.targetId24 = tracker.txTargetId24;
     tx.friendsMet = save.friendCount;
     tx.socialOptOut = !socialJoined;
+    if (socialJoined) {
+        tx.band = tracker.band;
+    }
     return tx;
 }
 

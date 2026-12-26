@@ -51,7 +51,7 @@ class PortableCode(unittest.TestCase):
 
     def test_sound(self):
         # Optimised: it analyses minutes of audio.
-        self.run_cpp("test_sound", [*preview.SOUND, SRC / "secrets.cpp", SRC / "songbook.cpp"], sanitize=False)
+        self.run_cpp("test_sound", [*preview.SOUND, *preview.GAME], sanitize=False)
 
 
 class Screens(unittest.TestCase):

@@ -25,7 +25,7 @@ struct Score {
         Fx,     // menu, pet: a new one replaces the previous one
         Tune,   // jingles and secrets: likewise, but keeps playing under the effects
         Friend, // what a friend's Buddy says (chosen by the player, not by the score)
-        Note    // melody notes, all ring together
+        Song    // the notes of the music screen, all ring together (see Tone)
     };
     const ScoreNote *notes;
     uint8_t count;

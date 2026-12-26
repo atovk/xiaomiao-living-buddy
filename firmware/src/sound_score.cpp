@@ -14,8 +14,7 @@ enum : uint8_t {
     D4 = 62,
 };
 
-// The seven melody notes (jianpu 1..7, 7 = high Do), each on top of a chord that suits it. All chords
-// come from C major, so whatever children play together is in tune.
+// The melody notes (jianpu 1..7, 7 = high Do) of the jingles below, each on top of a chord that suits it.
 struct Chord {
     uint8_t root, mid, top;
 };
@@ -89,14 +88,6 @@ constexpr ScoreNote GIFT_ROLL[] = {
     bell(0, G4, 52, 200), bell(60, A4, 52, 200), bell(120, C5, 54, 200), bell(180, D5, 54, 200), bell(240, E5, 56, 200),
     {310, 520, C5, E5, G5, 68, Pluck, 0},
 };
-
-// ---- Melody ----
-constexpr uint16_t RING = 950, RING_HOLD = 1700;
-constexpr ScoreNote NOTE_DO[] = {deg(0, 1, 78, RING)}, NOTE_RE[] = {deg(0, 2, 78, RING)}, NOTE_MI[] = {deg(0, 3, 78, RING)};
-constexpr ScoreNote NOTE_FA[] = {deg(0, 4, 78, RING)}, NOTE_SOL[] = {deg(0, 5, 78, RING)}, NOTE_LA[] = {deg(0, 6, 78, RING)};
-constexpr ScoreNote NOTE_HIGH_DO[] = {deg(0, 7, 78, RING)};
-constexpr ScoreNote NOTE_DO_H[] = {deg(0, 1, 80, RING_HOLD)}, NOTE_RE_H[] = {deg(0, 2, 80, RING_HOLD)};
-constexpr ScoreNote NOTE_MI_H[] = {deg(0, 3, 80, RING_HOLD)}, NOTE_SOL_H[] = {deg(0, 5, 80, RING_HOLD)};
 
 // ---- Secrets: a tune each ----
 // Two tigers, two tigers, run so fast.
@@ -183,9 +174,6 @@ constexpr Score SCORES[] = {
     piece(YAWN, Score::Fx, true), piece(DIZZY, Score::Fx, true), piece(PURR, Score::Fx, true),
     piece(EVOLVE, Score::Tune), piece(MARACA, Score::Fx),
     piece(PEER_HELLO, Score::Fx), piece(GIFT_ROLL, Score::Fx),
-    piece(NOTE_DO, Score::Note), piece(NOTE_RE, Score::Note), piece(NOTE_MI, Score::Note), piece(NOTE_FA, Score::Note),
-    piece(NOTE_SOL, Score::Note), piece(NOTE_LA, Score::Note), piece(NOTE_HIGH_DO, Score::Note),
-    piece(NOTE_DO_H, Score::Note), piece(NOTE_RE_H, Score::Note), piece(NOTE_MI_H, Score::Note), piece(NOTE_SOL_H, Score::Note),
     piece(TIGER, Score::Tune), piece(LAMB, Score::Tune), piece(METEOR, Score::Tune), piece(FIREFLY, Score::Tune),
     piece(SHADES, Score::Tune), piece(SUPERNOVA, Score::Tune), piece(SNOW, Score::Tune), piece(MOLE, Score::Tune),
     piece(PEEKERS, Score::Tune), piece(WHALE, Score::Tune), piece(GOLDEN, Score::Tune), piece(FIREWORKS, Score::Tune),

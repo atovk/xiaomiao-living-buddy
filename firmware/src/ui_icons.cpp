@@ -47,6 +47,42 @@ constexpr Mini MINI_MUSIC = mini(
     ".#...#. "
     ".......");
 
+static constexpr Mini MINI_KEYS = mini(
+    "####### "
+    "#.#.#.# "
+    "#.#.#.# "
+    "#.#.#.# "
+    "#..#..# "
+    "#..#..# "
+    "#######");
+
+static constexpr Mini MINI_DRUM = mini(
+    ".#####. "
+    "#.....# "
+    "##...## "
+    "#.###.# "
+    "#.....# "
+    "##...## "
+    "..###..");
+
+static constexpr Mini MINI_BELL = mini(
+    "...#... "
+    "..#.#.. "
+    "..#.#.. "
+    ".#...#. "
+    ".#...#. "
+    "####### "
+    "...#...");
+
+static constexpr Mini MINI_NOTE = mini(
+    "...#... "
+    "...##.. "
+    "...#.#. "
+    "...#... "
+    ".###... "
+    "#..#... "
+    ".##....");
+
 constexpr Mini MINI_HEART = mini(
     ".##.##. "
     "#..#..# "
@@ -587,8 +623,9 @@ static constexpr Icon ICON_FIREWORK = icon(
     "......#.....");
 
 const Mini *const DOCK_MINIS[5] = {&MINI_FOOD, &MINI_MUSIC, &MINI_HEART, &MINI_MOON, &MINI_FRIEND};
+const Mini *const PART_MINIS[5] = {&MINI_MUSIC, &MINI_KEYS, &MINI_DRUM, &MINI_BELL, &MINI_NOTE};
 const Icon *const DOCK_ICONS[5] = {&ICON_FOOD, &ICON_MUSIC, &ICON_HEART, &ICON_MOON, &ICON_FRIENDS};
-const Icon *const SONG_ICONS[4] = {&ICON_STAR, &ICON_SMILE, &ICON_LAMB, &ICON_TULIP};
+const Icon *const SONG_ICONS[5] = {&ICON_STAR, &ICON_SMILE, &ICON_LAMB, &ICON_TULIP, &ICON_TIGER};
 const Icon *const INSTRUMENT_ICONS[4] = {&ICON_KALIMBA, &ICON_PIANO, &ICON_HARP, &ICON_CELESTA};
 const Icon *const SECRET_ICONS[12] = {
     &ICON_TIGER,  &ICON_LAMB, &ICON_METEOR, &ICON_FIREFLY, &ICON_SHADES, &ICON_NOVA,

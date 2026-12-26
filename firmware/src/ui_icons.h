@@ -17,6 +17,7 @@ extern const Mini MINI_HEART;
 extern const Mini MINI_MOON;
 extern const Mini MINI_FRIEND;
 extern const Mini MINI_TROPHY_STAR;
+extern const Mini *const PART_MINIS[5]; // indexed by BandPart: melody, music box, bass, bells, second voice
 
 extern const Mini *const DOCK_MINIS[5]; // feed, music, care, sleep, friends
 extern const Icon *const DOCK_ICONS[5];
@@ -35,6 +36,6 @@ extern const Icon ICON_EYE_OPEN;
 extern const Icon ICON_EYE_SHUT;
 extern const Icon ICON_CONSOLE;
 
-extern const Icon *const SONG_ICONS[4];       // Twinkle, Ode to Joy, Little Lamb, Jasmine
+extern const Icon *const SONG_ICONS[5];       // Twinkle, Ode to Joy, Little Lamb, Jasmine, Two Tigers
 extern const Icon *const INSTRUMENT_ICONS[4]; // DNA timbres
 extern const Icon *const SECRET_ICONS[12];    // indexed by SecretId - 1

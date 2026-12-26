@@ -62,7 +62,7 @@ enum class NeedCue : uint8_t {
     None = 0,
     HungryBerry = 1,
     WantMusic = 2,
-    ChillyHug = 3,
+    WantHug = 3, // cold, or nobody has cuddled it for a while
     SleepyMoon = 4
 };
 constexpr uint8_t NEED_COUNT = 5;
@@ -105,13 +105,24 @@ struct FlyingGift {
     float progress = 0.0f; // 0..1
 };
 
+struct FriendSeen {
+    uint32_t deviceId24 = 0;
+    uint32_t dnaPacked = 0;
+    uint32_t lastMs = 0;
+};
+
+constexpr uint8_t MAX_TONES = 8;
+
 struct PetWorldOutput {
     SoundEffect sfx = SoundEffect::None;
     float sfxPitchMul = 1.0f;
     SoundEffect friendSfx = SoundEffect::None; // may sound together with our own
     float friendPitchMul = 1.0f;
     uint8_t friendTimbre = 0;
+    Tone tones[MAX_TONES]{}; // the notes of the song that begin around now
+    uint8_t toneCount = 0;
     LedMode ledMode = LedMode::Off;
+    uint32_t ledClockMs = 0; // the shared clock, or the beat of the song
     PeerAction txPeerAction = PeerAction::None;
     uint8_t txPeerParam = 0;
     uint32_t txPeerTargetId = 0;
@@ -122,6 +133,7 @@ struct PetWorldOutput {
 };
 
 struct PetWorld {
+    uint32_t selfId = 0; // this console among the others (set once at boot)
     WorldMode mode = WorldMode::HatchingEgg;
     BuddyPose pose = BuddyPose::EggRock;
     uint32_t rngState = 0x12345678U;
@@ -149,6 +161,7 @@ struct PetWorld {
     uint32_t nextAnticMs = 0;
     uint32_t lastStatDecayMs = 0;
     uint32_t lastWarmRewardMs = 0;
+    uint32_t lastCuddleMs = 0;
     uint32_t lastCareStarMs = 0;
 
     // ---- Stage ----
@@ -204,20 +217,44 @@ struct PetWorld {
     uint32_t giantUntilMs = 0;
 
     // ---- Music ----
+    // The song is a ruler of eighths. It lies still until somebody presses, and then moves on beat by beat.
     uint8_t songIdx = 0;
-    uint8_t songStep = 0;
+    uint8_t songStep = 0;      // the next note to be brought in, always on a beat
+    uint32_t songOriginMs = 0; // when the song began, or would have begun, at the pace of this moment
+    uint8_t songSounded = 0;   // eighths the synthesizer has got already
+    uint8_t songUntil = 0;     // ... it plays on up to here and waits
+    bool songQueued = false;   // pressed ahead of the beat: the next note will come by itself, in time
+    uint32_t songCueMs = 0;    // the last beat that came by itself
+    uint32_t lastSongPressMs = 0;
+    uint8_t songPresses = 0;   // in this song, on this console
+    uint8_t ornamentCount = 0;
     uint8_t activeNotePad = PAD_NONE;
     uint32_t noteHighlightUntilMs = 0;
     uint32_t noteHitMs = 0;  // render: ring on the note that just sounded
     uint8_t noteHitDegree = 0;
     uint32_t phraseClearUntilMs = 0;
-    uint32_t lastLocalSongNoteMs = 0;
     uint8_t melodyBuf[8] = {};
     uint8_t melodyLen = 0;
     uint32_t lastMelodyNoteMs = 0;
     MelodyMatch melody{};
     uint32_t bandInviteUntilMs = 0; // a friend started playing while we were busy elsewhere
     uint8_t bandInviteSong = 0;
+    uint32_t tuneUntilMs = 0; // a jingle is sounding here: my part of the band rests
+
+    // ---- Band: two or more consoles on the music screen (world_band.cpp) ----
+    uint8_t bandSize = 0; // me included; 0 = on my own
+    uint8_t bandRank = 0; // my place by console id
+    uint8_t bandRankOf[MAX_NEARBY_PEERS] = {0xFF, 0xFF, 0xFF, 0xFF}; // 0xFF: not in the band
+    bool bandPlaying = false;
+    int32_t bandOriginMs = 0; // songOriginMs on the shared clock, a whole number of eighths
+    uint8_t bandFrom = 0;     // where it was started last
+    uint8_t bandKept = 0xFF;  // the last phrase during which somebody kept pressing
+    uint8_t bandKeptByMe = 0xFF;
+    uint8_t bandPlayers = 0;  // who has pressed in this song, one bit per rank
+    BandState band{};         // what the others are told
+
+    // Eighths by which my voice of a round comes in after the first one.
+    uint8_t songEntry() const { return bandSize >= 2U ? bandEntry(songIdx, bandRank) : uint8_t{0}; }
 
     // ---- Secrets ----
     uint16_t secretsMask = 0;
@@ -263,6 +300,7 @@ struct PetWorld {
     };
     uint32_t coPlayPoseUntilMs[MAX_NEARBY_PEERS] = {};
     uint32_t coPlayGreetingUntilMs = 0;
+    FriendSeen recentlySeen[MAX_NEARBY_PEERS]{}; // who was here just now: a beacon gap is no reunion
     bool soloVisitorActive = false; // forest visitor, when no real friend is around
     BuddyDNA soloVisitorDna{};
     uint8_t soloVisitorStage = 2;
@@ -303,11 +341,17 @@ void petWorldStep(
     uint64_t efuseMac,
     uint32_t hwTrng,
     uint32_t nowMs,
+    uint32_t syncMs, // the clock shared with the consoles nearby
     PetWorldOutput &out,
     const AmbientCommotion &commotion = AmbientCommotion{});
 
 inline bool secretShowing(const PetWorld &w, SecretId id, uint32_t nowMs) {
     return w.activeSecret == id && nowMs < w.secretUntilMs;
+}
+// Where the song is, in ms from its beginning. Stands still while it waits for a press.
+inline int32_t songClockMs(const PetWorld &w, uint32_t nowMs) {
+    const int32_t t = static_cast<int32_t>(nowMs - w.songOriginMs), end = static_cast<int32_t>(w.songUntil * EIGHTH_MS);
+    return t < end ? t : end;
 }
 inline bool coPlayActive(const PetWorld &w) { return w.hasLiveBlePeer || w.soloVisitorActive; }
 

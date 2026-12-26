@@ -84,7 +84,7 @@ void drawSky(const Frame &f) {
         }
         return;
     }
-    drawSun(f, 22 + sway, 29 + rise + drop);
+    drawSun(f, 12 + sway, 27 + rise + drop); // in the corner, clear of a Buddy with its arms up
     const int cx = static_cast<int>((f.now / 160U) % 210U) - 25;
     drawCloud(f, cx, 24 + drop);
 }
@@ -93,7 +93,7 @@ void drawSky(const Frame &f) {
 void drawNeighbour(const Frame &f) {
     const PetWorld &w = f.w;
     const int x = 80 + static_cast<int>(std::sin(w.butterflyPhase) * 62.0f);
-    const int y = 28 + static_cast<int>(std::cos(w.butterflyPhase * 0.7f) * 9.0f);
+    const int y = 21 + static_cast<int>(std::cos(w.butterflyPhase * 0.7f) * 5.0f); // above everybody's head
     if (w.sky != SkyPhase::Day) { // a firefly in the evening
         const bool glow = ((f.now / 300U) % 4U) != 3U;
         drawSpark(f.g, x, y, glow ? 1 : 0, glow ? INK_ACCENT : INK_DIM);

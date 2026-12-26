@@ -29,12 +29,16 @@ namespace {
 
 volatile uint8_t gVolumeMode = 0;
 volatile uint8_t gDefaultTimbre = 0;
+volatile uint32_t gLastSoundMs = 0;
+volatile uint32_t gLateChunks = 0;
 
 struct SoundRequest {
-    SoundEffect effect;
+    SoundEffect effect; // None: a tone of a song
     float pitchMul;
     uint8_t timbre;
     bool fromFriend;
+    Tone tone;
+    uint32_t atMs;
 };
 
 #ifdef ARDUINO
@@ -48,7 +52,7 @@ constexpr uint8_t PIN_SPK_WS = 32;
 constexpr uint8_t PIN_SPK_DOUT = 33;
 
 constexpr i2s_port_t AUDIO_PORT = I2S_NUM_0; // 3-wire Class-D I2S speaker (modded unit)
-constexpr int DMA_BUF_COUNT = 4;
+constexpr int DMA_BUF_COUNT = 8;
 constexpr int DMA_BUF_LEN = 128;
 constexpr size_t CHUNK_FRAMES = 128;
 static_assert(CHUNK_FRAMES % SynthEngine::BLOCK == 0, "a chunk is a whole number of synth blocks");
@@ -58,6 +62,10 @@ constexpr uint32_t RAMP_FRAMES = 780;         // 20 ms raised-cosine wake / slee
 
 constexpr uint32_t PWM_RING_SIZE = 2048U;
 constexpr uint32_t PWM_RING_MASK = PWM_RING_SIZE - 1U;
+// 29 ms of sound wait in the ring. The Bluetooth stack on the same core holds the worker up for as much as 16 ms;
+// with a ring that short the speaker clicked every now and then.
+constexpr uint32_t RING_TARGET = 1152U;
+constexpr uint32_t RING_PRIME = 768U; // the I2S side takes the rest at once when a sound begins
 volatile uint16_t gPwmRing[PWM_RING_SIZE] = {};
 volatile uint32_t gPwmReadIdx = 0;
 volatile uint32_t gPwmWriteIdx = 0;
@@ -69,7 +77,8 @@ QueueHandle_t gSoundQueue = nullptr;
 bool gI2sReady = false;
 bool gAudioAwake = false;
 
-int16_t gI2sChunkBuf[CHUNK_FRAMES * 2] = {};
+int16_t gI2sChunkBuf[(CHUNK_FRAMES + 1U) * 2U] = {};
+int16_t gI2sLast = 0;
 int16_t gI2sZeroBuf[CHUNK_FRAMES * 2] = {};
 
 const i2s_pin_config_t kI2sPins = {
@@ -196,16 +205,46 @@ void wakeAudioOutput() {
     gAudioAwake = true;
 }
 
+// After a silence the ring is empty: fill it up before the first note, not while it sounds.
+void primeOutput() {
+    wakeAudioOutput();
+    while (gLedcIsrReady && gPwmWriteIdx - gPwmReadIdx < RING_PRIME) {
+        pushPwm(PWM_CENTER);
+    }
+}
+
 SynthEngine *gEngine = nullptr;
 
+// The two outputs run on clocks of their own, and measured on the consoles the I2S side is 0.2 % faster. In a
+// song that goes on for half a minute it would run dry, so it gets a frame more, or less, now and then:
+// spread over the whole chunk by interpolation nobody can hear it.
+size_t fitI2sChunk(const int16_t *mono) {
+    size_t n = CHUNK_FRAMES;
+    if (gLedcIsrReady) {
+        const uint32_t waiting = gPwmWriteIdx - gPwmReadIdx;
+        n += waiting > RING_TARGET + 64U ? 1U : 0U;
+        n -= waiting < RING_TARGET - 64U ? 1U : 0U;
+    }
+    const float step = static_cast<float>(CHUNK_FRAMES) / static_cast<float>(n);
+    for (size_t k = 0; k < n; ++k) {
+        const float x = static_cast<float>(k + 1U) * step; // in the row: last sample of the chunk before, then this one
+        const size_t i = std::min<size_t>(static_cast<size_t>(x), CHUNK_FRAMES);
+        const float a = i == 0U ? gI2sLast : mono[i - 1U];
+        const float b = i < CHUNK_FRAMES ? mono[i] : a;
+        const int16_t s = static_cast<int16_t>(a + (b - a) * (x - static_cast<float>(i)));
+        gI2sChunkBuf[2U * k] = s;
+        gI2sChunkBuf[2U * k + 1U] = s;
+    }
+    gI2sLast = mono[CHUNK_FRAMES - 1U];
+    return n;
+}
+
 void renderChunk() {
-    int16_t mono[SynthEngine::BLOCK];
+    static int16_t mono[CHUNK_FRAMES];
     uint16_t duty[SynthEngine::BLOCK];
     for (size_t n = 0; n < CHUNK_FRAMES; n += SynthEngine::BLOCK) {
-        gEngine->render(mono, duty);
+        gEngine->render(&mono[n], duty);
         for (size_t i = 0; i < SynthEngine::BLOCK; ++i) {
-            gI2sChunkBuf[2 * (n + i)] = mono[i];
-            gI2sChunkBuf[2 * (n + i) + 1] = mono[i];
             if (gLedcIsrReady) {
                 pushPwm(duty[i]);
             }
@@ -213,23 +252,40 @@ void renderChunk() {
     }
     if (gI2sReady) {
         size_t written = 0;
-        i2s_write(AUDIO_PORT, gI2sChunkBuf, sizeof(gI2sChunkBuf), &written, portMAX_DELAY);
+        i2s_write(AUDIO_PORT, gI2sChunkBuf, fitI2sChunk(mono) * 2U * sizeof(int16_t), &written, portMAX_DELAY);
     } else if (!gLedcIsrReady) {
         vTaskDelay(pdMS_TO_TICKS(1 + (CHUNK_FRAMES * 1000U) / SAMPLE_RATE_I));
     }
 }
 
+// A tone due at `atMs` has to be mixed this many frames from now. Up to 52 ms of sound are waiting in the
+// ring already, more or less depending on what was going on: unaccounted for, a band would limp.
+uint32_t framesUntil(uint32_t atMs) {
+    const int32_t ms = static_cast<int32_t>(atMs - millis());
+    const int32_t frames = ms * static_cast<int32_t>(SAMPLE_RATE_I / 1000U) - static_cast<int32_t>(gPwmWriteIdx - gPwmReadIdx);
+    return frames > 0 ? static_cast<uint32_t>(frames) : 0U;
+}
+
 void soundWorkerTask(void *) {
     SoundRequest req{};
+    uint32_t flowing = 0; // chunks since the last silence
     while (true) {
         // While something sounds, new requests join the mix within one chunk (3.3 ms). In silence the
         // task sleeps, and after a second of it the speaker is switched off.
         TickType_t wait = 0;
         if (gEngine->idle()) {
             wait = gAudioAwake ? pdMS_TO_TICKS(AWAKE_HOLD_MS) : portMAX_DELAY;
+            flowing = 0;
         }
         while (xQueueReceive(gSoundQueue, &req, wait) == pdTRUE) {
-            gEngine->play(req.effect, req.pitchMul, req.timbre, req.fromFriend);
+            if (gEngine->idle()) {
+                primeOutput(); // also so that what is in the pipe already can be counted
+            }
+            if (req.effect != SoundEffect::None) {
+                gEngine->play(req.effect, req.pitchMul, req.timbre, req.fromFriend);
+            } else {
+                gEngine->playTone(req.tone, framesUntil(req.atMs));
+            }
             wait = 0;
         }
         gEngine->setVolumeMode(gVolumeMode);
@@ -239,14 +295,18 @@ void soundWorkerTask(void *) {
             }
             continue;
         }
-        wakeAudioOutput();
+        gLastSoundMs = millis();
+        if (flowing > static_cast<uint32_t>(DMA_BUF_COUNT) && gPwmReadIdx == gPwmWriteIdx) {
+            gLateChunks = gLateChunks + 1U;
+        }
         renderChunk();
+        ++flowing;
     }
 }
 #endif
 
 void request(const SoundRequest &req) {
-    if (req.effect == SoundEffect::None || gVolumeMode == 2) {
+    if (gVolumeMode == 2) {
         return;
     }
 #ifdef ARDUINO
@@ -306,7 +366,7 @@ void soundInit() {
     if (!synthReady) {
         return; // no memory: a silent pet is better than a crashing one
     }
-    gSoundQueue = xQueueCreate(6, sizeof(SoundRequest));
+    gSoundQueue = xQueueCreate(16, sizeof(SoundRequest));
     if (gSoundQueue != nullptr) {
         xTaskCreatePinnedToCore(soundWorkerTask, "buddy_voice", 6144, nullptr, 2, nullptr, 0);
     }
@@ -321,14 +381,30 @@ uint8_t soundGetVolumeMode() {
     return gVolumeMode;
 }
 
+uint32_t soundLateChunks() {
+    return gLateChunks;
+}
+
+bool soundQuiet(uint32_t nowMs) {
+    return static_cast<int32_t>(nowMs - gLastSoundMs) > 1500; // the worker may be a little ahead of nowMs
+}
+
 void soundSetTimbre(uint8_t timbreIdx) {
     gDefaultTimbre = timbreIdx & 3U;
 }
 
 void soundPlay(SoundEffect effect, float pitchMul) {
-    request(SoundRequest{effect, pitchMul, gDefaultTimbre, false});
+    if (effect != SoundEffect::None) {
+        request(SoundRequest{effect, pitchMul, gDefaultTimbre, false, Tone{}, 0});
+    }
 }
 
 void soundPlayFriend(SoundEffect effect, float pitchMul, uint8_t timbreIdx) {
-    request(SoundRequest{effect, pitchMul, static_cast<uint8_t>(timbreIdx & 3U), true});
+    if (effect != SoundEffect::None) {
+        request(SoundRequest{effect, pitchMul, static_cast<uint8_t>(timbreIdx & 3U), true, Tone{}, 0});
+    }
+}
+
+void soundPlayTone(const Tone &tone, uint32_t nowMs) {
+    request(SoundRequest{SoundEffect::None, 1.0f, tone.timbre, false, tone, nowMs + tone.delayMs});
 }

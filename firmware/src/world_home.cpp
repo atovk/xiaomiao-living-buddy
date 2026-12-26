@@ -11,6 +11,7 @@ namespace {
 
 constexpr float SOLO_X = 80.0f;
 constexpr float DUO_X = 42.0f; // the friend mirrors this at 160 - 42
+constexpr uint32_t MISSES_YOU_MS = 600000; // ten minutes without a cuddle
 
 // ---- Where it stands, what it looks at ----
 
@@ -57,6 +58,17 @@ void stepSleep(Ctx &c) {
         w.dreamed = true;
         startSecret(c, SecretId::DreamWhale, SecretFrom::Child);
     }
+}
+
+// ---- Cuddles ----
+
+bool isCold(const Ctx &c) { // with a little hysteresis while it is showing
+    return c.sens.tempCelsius < (c.w.needCue == NeedCue::WantHug ? 20.3f : 19.5f);
+}
+
+void cuddled(Ctx &c) {
+    c.w.lastCuddleMs = c.now;
+    answerNeed(c, NeedCue::WantHug, 240000U);
 }
 
 // ---- Playing with the body of the console ----
@@ -127,8 +139,8 @@ bool stepBodyTouches(Ctx &c) {
         c.save.happiness = clampAdd(c.save.happiness, 8);
         playPose(c, BuddyPose::WarmGlow, 1500);
         say(c, SoundEffect::PetWarmPurr);
-        awardCareStars(c, w.needCue == NeedCue::ChillyHug ? 2 : 1);
-        answerNeed(c, NeedCue::ChillyHug, 240000U);
+        awardCareStars(c, w.needCue == NeedCue::WantHug ? 2 : 1);
+        cuddled(c);
     }
     return false;
 }
@@ -145,13 +157,14 @@ void stepNeeds(Ctx &c) {
     NeedCue next = NeedCue::None;
     if (wants(NeedCue::HungryBerry, c.save.fullness < 45 + 8 * held(NeedCue::HungryBerry))) {
         next = NeedCue::HungryBerry;
-    } else if (wants(NeedCue::ChillyHug,
-                     c.sens.tempCelsius < 19.5f + 0.8f * static_cast<float>(held(NeedCue::ChillyHug)))) {
-        next = NeedCue::ChillyHug;
+    } else if (wants(NeedCue::WantHug, isCold(c))) {
+        next = NeedCue::WantHug;
     } else if (wants(NeedCue::SleepyMoon, c.sens.ambientLightPct < 18 + 6 * held(NeedCue::SleepyMoon))) {
         next = NeedCue::SleepyMoon;
     } else if (wants(NeedCue::WantMusic, c.save.happiness < 55 + 8 * held(NeedCue::WantMusic))) {
         next = NeedCue::WantMusic;
+    } else if (wants(NeedCue::WantHug, c.now - w.lastCuddleMs >= MISSES_YOU_MS)) {
+        next = NeedCue::WantHug;
     }
     w.needCue = next;
 }
@@ -174,6 +187,7 @@ void greet(Ctx &c) {
     c.out.saveDirty = true;
     say(c, SoundEffect::PetHappyCoo);
     if (!coPlayActive(w)) {
+        cuddled(c);
         playPose(c, BuddyPose::HappyBounce, 1100);
         return;
     }
@@ -200,7 +214,7 @@ void stepStroking(Ctx &c) {
     c.save.happiness = clampAdd(c.save.happiness, 2);
     playPose(c, BuddyPose::WarmGlow, 950);
     say(c, SoundEffect::PetWarmPurr);
-    answerNeed(c, NeedCue::ChillyHug, 240000U);
+    cuddled(c);
 }
 
 // B: poke the Buddy. Poke - giggle - somersault.
@@ -232,14 +246,14 @@ void poke(Ctx &c) {
 
 void hug(Ctx &c) {
     PetWorld &w = c.w;
-    const bool wasCold = w.needCue == NeedCue::ChillyHug;
+    const bool wished = w.needCue == NeedCue::WantHug;
     w.warmAuraUntilMs = c.now + 2200U;
     hearts(c, 1600);
     c.save.happiness = clampAdd(c.save.happiness, 12);
     playPose(c, BuddyPose::WarmGlow, 1400);
     say(c, SoundEffect::PetWarmPurr);
-    awardCareStars(c, wasCold ? 2 : 1);
-    answerNeed(c, NeedCue::ChillyHug, 240000U);
+    awardCareStars(c, wished ? 2 : 1);
+    cuddled(c);
 }
 
 void inviteVisitor(Ctx &c) {
@@ -355,8 +369,8 @@ void choosePose(Ctx &c) {
         w.pose = ((c.now / BREATH_MS) & 1U) ? BuddyPose::HappyBounce : BuddyPose::DancingSway;
     } else if (!w.socialJoined && w.ambientBuzzLevel == 1U) {
         w.pose = ((c.now / 1500U) & 1U) ? BuddyPose::IdleBreathe : BuddyPose::CuriousTilt;
-    } else if (w.needCue == NeedCue::ChillyHug && c.now % 7200U < 1600U) {
-        w.pose = BuddyPose::ChillyShiver;
+    } else if (w.needCue == NeedCue::WantHug && c.now % 7200U < 1600U) {
+        w.pose = isCold(c) ? BuddyPose::ChillyShiver : BuddyPose::CuriousTilt;
     } else if (w.needCue == NeedCue::SleepyMoon && c.now % 11000U < 1400U) {
         w.pose = BuddyPose::YawnStretch;
     } else if (w.needCue == NeedCue::None && c.now >= w.nextAnticMs) {
@@ -389,7 +403,7 @@ void stepHome(Ctx &c) {
         return;
     }
     const uint32_t napAfterMs = (c.sens.ambientLightPct < 15) ? 90000U : 180000U;
-    if (c.now - w.lastActivityMs >= napAfterMs && !coPlayActive(w)) {
+    if (c.now - w.lastActivityMs >= napAfterMs) { // nobody here and none of the friends does anything
         fallAsleep(c, false);
         return;
     }

@@ -40,6 +40,7 @@ struct RawSensorSample {
     int16_t imuTempRaw = 0;
     uint16_t lightAdc = 1800; // 0..4095 (0 = dark, 4095 = bright)
     uint16_t tempAdc = 2048;  // 0..4095 (10k NTC divider)
+    bool tempFresh = true;    // false while the speaker plays: it shakes the supply the NTC hangs on
     bool micPresent = false;
     uint16_t micEnvelope = 0; // peak-to-peak ADC envelope if external mic attached
 };
@@ -72,6 +73,7 @@ struct SensorFilterState {
     float lightBaseline = 1800.0f;
     float tempFastC = 25.0f;
     float tempBaselineC = 25.0f;
+    uint32_t warmSinceMs = 0; // when the temperature began to differ from the usual
     int16_t prevAccX = 0;
     int16_t prevAccY = 0;
     int16_t prevAccZ = -1024;
@@ -91,6 +93,6 @@ void updateSensorFilter(
     SensorSnapshot &out);
 
 void sensorsInit();
-SensorSnapshot sensorsPoll(uint32_t nowMs);
+SensorSnapshot sensorsPoll(uint32_t nowMs, bool speakerQuiet = true);
 void sensorsSetLedMode(LedMode mode, uint32_t syncedClockMs);
 void sensorsTickLedPwm(uint32_t nowUs);

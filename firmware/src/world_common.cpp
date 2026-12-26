@@ -44,6 +44,15 @@ void hearts(Ctx &c, uint32_t durationMs) {
     c.w.heartBurstUntilMs = c.now + durationMs;
 }
 
+void playNote(Ctx &c, const PartNote &p, uint32_t atMs, uint8_t timbre, bool lead) {
+    if (p.level == 0U || c.out.toneCount >= MAX_TONES) {
+        return;
+    }
+    const int32_t wait = msUntil(c, atMs);
+    c.out.tones[c.out.toneCount++] = Tone{p.v.root, p.v.mid, p.v.top, p.level, p.durMs,
+                                          static_cast<uint16_t>(std::clamp<int32_t>(wait, 0, 1000)), timbre, lead};
+}
+
 void releaseHolds(PetWorld &w) {
     w.holdA.downMs = 0;
     w.holdB.downMs = 0;
@@ -68,6 +77,8 @@ void goHome(Ctx &c) {
     changeMode(c, WorldMode::MainStage, origin, true);
     w.golden.active = false;
     w.activeNotePad = PAD_NONE;
+    w.bandSize = 0;
+    w.bandPlaying = false;
     w.melodyLen = 0;
     w.melody = MelodyMatch{};
 }

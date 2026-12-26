@@ -10,6 +10,11 @@
 #include <driver/adc.h>
 #endif
 
+namespace {
+constexpr float WARM_HAND_C = 0.6f;
+constexpr uint32_t WARM_HAND_MS = 1200;
+} // namespace
+
 float ntcAdcToCelsius(uint16_t adc12) {
     if (adc12 < 64) {
         adc12 = 64;
@@ -75,10 +80,19 @@ void updateSensorFilter(
     out.lightCovered = suddenCover;
 
     // Temperature fast vs slow baseline for palm-warming detection
-    st.tempFastC = st.tempFastC * 0.90f + measuredTempC * 0.10f;
-    st.tempBaselineC = st.tempBaselineC * 0.9985f + measuredTempC * 0.0015f;
+    // Playing a sound sways the reading by up to a degree, and that is no hug: it only counts while the
+    // speaker is quiet, and when it lasts. (The console itself is often warmer than a hand, hence fabs.)
+    if (raw.tempFresh) {
+        st.tempFastC = st.tempFastC * 0.90f + measuredTempC * 0.10f;
+        st.tempBaselineC = st.tempBaselineC * 0.9985f + measuredTempC * 0.0015f;
+    }
     out.tempCelsius = st.tempFastC;
-    out.handWarming = std::fabs(st.tempFastC - st.tempBaselineC) >= 0.45f;
+    if (!raw.tempFresh || std::fabs(st.tempFastC - st.tempBaselineC) < WARM_HAND_C) {
+        st.warmSinceMs = 0;
+    } else if (st.warmSinceMs == 0) {
+        st.warmSinceMs = nowMs == 0 ? 1U : nowMs;
+    }
+    out.handWarming = st.warmSinceMs != 0 && nowMs - st.warmSinceMs >= WARM_HAND_MS;
 
     if (raw.imuOk) {
         const float ax = static_cast<float>(raw.accX);
@@ -394,8 +408,9 @@ void sensorsInit() {
 #endif
 }
 
-SensorSnapshot sensorsPoll(uint32_t nowMs) {
+SensorSnapshot sensorsPoll(uint32_t nowMs, bool speakerQuiet) {
     RawSensorSample raw{};
+    raw.tempFresh = speakerQuiet;
 #ifdef ARDUINO
     static uint16_t sCachedLightAdc = 0;
     static uint16_t sCachedTempAdc = 2048;
@@ -407,7 +422,7 @@ SensorSnapshot sensorsPoll(uint32_t nowMs) {
         sCachedLightAdc = static_cast<uint16_t>(analogRead(PIN_ADC_LIGHT));
         sLastLightReadMs = nowMs;
     }
-    if (!sAdcPrimed || (nowMs - sLastTempReadMs >= 120U)) {
+    if (!sAdcPrimed || (speakerQuiet && nowMs - sLastTempReadMs >= 120U)) {
         sCachedTempAdc = static_cast<uint16_t>(analogRead(PIN_ADC_TEMP));
         sLastTempReadMs = nowMs;
         sAdcPrimed = true;

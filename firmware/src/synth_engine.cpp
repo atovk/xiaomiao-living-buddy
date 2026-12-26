@@ -28,10 +28,10 @@ struct Timbre {
     float gain;      // makes the four equally loud over a melody note (checked by a test)
 };
 constexpr Timbre TIMBRES[4] = {
-    {{0.90f, 0.48f, 0.20f, 0.06f}, {0.92f, 0.32f, 0.06f, 0.00f}, 11.0f, 5.0f, 1.00f, 0.94f}, // kalimba
+    {{0.90f, 0.48f, 0.20f, 0.06f}, {0.92f, 0.32f, 0.06f, 0.00f}, 11.0f, 5.0f, 1.16f, 0.98f}, // kalimba
     {{0.82f, 0.60f, 0.26f, 0.08f}, {0.86f, 0.46f, 0.12f, 0.02f}, 4.0f, 9.0f, 1.12f, 0.99f},  // velvet piano
-    {{0.80f, 0.34f, 0.46f, 0.08f}, {0.88f, 0.22f, 0.24f, 0.02f}, 17.0f, 5.0f, 0.94f, 1.06f}, // wooden harp
-    {{0.74f, 0.50f, 0.18f, 0.32f}, {0.86f, 0.36f, 0.08f, 0.12f}, 8.0f, 4.0f, 1.04f, 1.02f},  // celesta
+    {{0.80f, 0.34f, 0.46f, 0.08f}, {0.88f, 0.22f, 0.24f, 0.02f}, 14.0f, 5.0f, 1.14f, 1.02f}, // wooden harp
+    {{0.74f, 0.50f, 0.18f, 0.32f}, {0.86f, 0.36f, 0.08f, 0.12f}, 8.0f, 4.0f, 1.12f, 1.02f},  // celesta
 };
 
 constexpr float LEVEL_LIMIT = 0.90f; // total level of everything that sounds together
@@ -59,13 +59,13 @@ struct Volume {
 Volume volumeFor(uint8_t mode) {
     switch (mode) {
     case 1: // soft
-        return {1.00f, 330.0f, 2600.0f};
+        return {1.20f, 470.0f, 4200.0f};
     case 2: // silent
         return {1.00f, 0.0f, 0.0f};
     case 3: // loud
-        return {1.95f, 940.0f, 10500.0f};
+        return {2.95f, 940.0f, 16000.0f};
     default:
-        return {1.58f, 935.0f, 7000.0f};
+        return {2.20f, 940.0f, 12000.0f}; // more only adds edges to the chords (see test_sound)
     }
 }
 
@@ -134,6 +134,9 @@ bool SynthEngine::idle() const {
     for (const Track &t : tracks_) {
         if (t.score != nullptr) return false;
     }
+    for (const Cue &q : cues_) {
+        if (q.waiting) return false;
+    }
     for (const Voice &v : voices_) {
         if (v.active) return false;
     }
@@ -179,7 +182,7 @@ SynthEngine::Voice *SynthEngine::freeVoice() {
     return best;
 }
 
-void SynthEngine::startVoice(const ScoreNote &n, Score::Layer layer, float pitch, float gain, uint8_t timbre) {
+void SynthEngine::startVoice(const ScoreNote &n, Score::Layer layer, float pitch, float gain, uint8_t timbre, bool lead) {
     Voice *slot = freeVoice();
     if (slot == nullptr) {
         return;
@@ -188,13 +191,14 @@ void SynthEngine::startVoice(const ScoreNote &n, Score::Layer layer, float pitch
     Voice v;
     v.active = true;
     v.layer = layer;
+    v.lead = lead;
     v.kind = n.kind;
     v.timbre = timbre & 3U;
     v.bend = n.bend;
     v.level = (0.10f + 0.01f * static_cast<float>(n.level)) * gain * t.gain;
     v.length = std::max<uint32_t>(frames(n.durMs), 4U * BLOCK);
 
-    float tau1 = 260.0f * t.ring, tau2 = 900.0f * t.ring;
+    float tau1 = 320.0f * t.ring, tau2 = 1100.0f * t.ring;
     float attackMs = t.attackMs;
     switch (n.kind) {
     case ScoreNote::Tick:
@@ -231,10 +235,12 @@ void SynthEngine::startVoice(const ScoreNote &n, Score::Layer layer, float pitch
         add(n.root, 0.44f, 1.0f, 0.0f);
         add(n.mid, 0.44f, 1.0f, 1.0f);
     } else { // the melody is on top and sings out; a slightly detuned twin makes it shimmer
-        add(n.root, 0.28f, 1.0f, 0.0f);
-        add(n.mid, 0.24f, 1.0f, 1.0f);
-        add(n.top, 0.355f, 1.0f, 2.0f);
-        add(n.top, 0.125f, 1.0017f, 2.0f);
+        // The tiny speaker hardly moves below 500 Hz: the lower strings colour the sound, but swing spent on
+        // them is loudness lost.
+        add(n.root, 0.21f, 1.0f, 0.0f);
+        add(n.mid, 0.21f, 1.0f, 1.0f);
+        add(n.top, 0.42f, 1.0f, 2.0f);
+        add(n.top, 0.14f, 1.0017f, 2.0f);
     }
     *slot = v;
 }
@@ -242,18 +248,6 @@ void SynthEngine::startVoice(const ScoreNote &n, Score::Layer layer, float pitch
 void SynthEngine::play(SoundEffect effect, float pitchMul, uint8_t timbre, bool fromFriend) {
     const Score &score = scoreFor(effect);
     if (score.count == 0U || !gReady) {
-        return;
-    }
-    if (score.layer == Score::Note) {
-        const ScoreNote &n = score.notes[0];
-        if (!fromFriend) {
-            for (Voice &v : voices_) { // the note just played leads, the ones before it accompany
-                if (v.active && v.layer == Score::Note) {
-                    v.duckTarget = std::min(v.duckTarget, 0.62f);
-                }
-            }
-        }
-        startVoice(n, Score::Note, (fromFriend && n.top <= 76U) ? 2.0f : 1.0f, fromFriend ? 0.66f : 1.0f, timbre);
         return;
     }
     const Score::Layer layer = (fromFriend && score.layer == Score::Fx) ? Score::Friend : score.layer;
@@ -269,6 +263,33 @@ void SynthEngine::play(SoundEffect effect, float pitchMul, uint8_t timbre, bool 
     tr.pitch = score.voiced ? std::min(1.70f, std::max(0.70f, pitchMul)) : 1.0f;
     tr.gain = layer == Score::Friend ? 0.8f : 1.0f;
     tr.timbre = timbre;
+}
+
+void SynthEngine::startTone(const Tone &tone) {
+    if (tone.lead) {
+        for (Voice &v : voices_) { // the note just played leads, the ones before it accompany
+            if (v.active && v.lead) {
+                v.duckTarget = 0.62f;
+            }
+        }
+    }
+    const ScoreNote n{0, tone.durMs, tone.root, tone.mid, tone.top, tone.level, ScoreNote::Pluck, 0};
+    startVoice(n, Score::Song, 1.0f, 1.0f, tone.timbre, tone.lead);
+}
+
+void SynthEngine::playTone(const Tone &tone, uint32_t delayFrames) {
+    if (!gReady || tone.root == 0U || tone.level == 0U) {
+        return;
+    }
+    if (delayFrames >= BLOCK) {
+        for (Cue &q : cues_) {
+            if (!q.waiting) {
+                q = Cue{tone, delayFrames, true};
+                return;
+            }
+        }
+    }
+    startTone(tone);
 }
 
 // Advances a voice by one block; v.envelope becomes its level at the end of the block.
@@ -332,7 +353,18 @@ void SynthEngine::mixVoice(Voice &v, float master, float *mix) {
 }
 
 void SynthEngine::render(int16_t *i2s, uint16_t *duty) {
-    for (uint8_t layer = 0; layer < Score::Note; ++layer) {
+    for (Cue &q : cues_) {
+        if (!q.waiting) {
+            continue;
+        }
+        if (q.frames < BLOCK) {
+            q.waiting = false;
+            startTone(q.tone);
+        } else {
+            q.frames -= BLOCK;
+        }
+    }
+    for (uint8_t layer = 0; layer < Score::Song; ++layer) {
         Track &tr = tracks_[layer];
         if (tr.score == nullptr) {
             continue;

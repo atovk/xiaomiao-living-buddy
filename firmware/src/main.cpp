@@ -30,7 +30,7 @@ void printSerialStatus() {
         "[status] id=%06X adopted=%d species=%u pal=%u tim=%u stage=%u stars=%u full=%u happy=%u "
         "vol=%u social=%d buzz=%u mode=%u pose=%u peerPose=%u peerId=%06X peerRssi=%d gift=%d "
         "sec=%04X activeSec=%u syncPh=%lu friends=%u closePeers=%u frameUs=%lu "
-        "imu=%d mic=%d light=%u%% temp=%.1f heap=%u peers=",
+        "imu=%d mic=%d light=%u%% temp=%.1f heap=%u late=%u band=%u.%u song=%u at=%ld%s peers=",
         static_cast<unsigned>(gLocalId24),
         gSave.adopted ? 1 : 0,
         static_cast<unsigned>(gSave.dna.species),
@@ -59,7 +59,13 @@ void printSerialStatus() {
         gLastSensors.micOnline ? 1 : 0,
         static_cast<unsigned>(gLastSensors.ambientLightPct),
         static_cast<double>(gLastSensors.tempCelsius),
-        static_cast<unsigned>(ESP.getFreeHeap()));
+        static_cast<unsigned>(ESP.getFreeHeap()),
+        static_cast<unsigned>(soundLateChunks()),
+        static_cast<unsigned>(gWorld.bandSize), // how many, and which of them I am
+        static_cast<unsigned>(gWorld.bandRank),
+        static_cast<unsigned>(gWorld.songIdx),
+        static_cast<long>(gWorld.mode == WorldMode::GameMusicEcho ? songClockMs(gWorld, millis()) : -1), // ms of the song
+        gWorld.bandPlaying ? "+" : "");
     // Everyone in range, joined (+) or not (-), with the signal strength.
     for (const NearbyPeer &p : gPeerTracker.peers) {
         if (p.active) {
@@ -154,6 +160,7 @@ void setup() {
     peerTrackerInit(gPeerTracker, gLocalId24);
     bleProximityInit(gLocalId24);
 
+    gWorld.selfId = gLocalId24;
     petWorldInit(gWorld, gSave, esp_random(), millis());
     gWorld.secretsMask = storageLoadSecretsMask();
 
@@ -174,8 +181,14 @@ void loop() {
     hardwarePollButtons(nowMs);
     sensorsTickLedPwm(micros());
     pollDiagnosticSerial();
-    if (!hardwareHasPendingPress() && !gHasInjectedButtons && (nowMs - gLastFrameMs < 20U)) {
-        delayMicroseconds(500);
+    // Asleep there is little to draw: ten pictures a second, and the processor rests in between.
+    const bool resting = gWorld.sleeping && gWorld.activeSecret == SecretId::None;
+    if (!hardwareHasPendingPress() && !gHasInjectedButtons && (nowMs - gLastFrameMs < (resting ? 100U : 20U))) {
+        if (resting) {
+            delay(1);
+        } else {
+            delayMicroseconds(500);
+        }
         return;
     }
     gLastFrameMs = nowMs;
@@ -197,8 +210,9 @@ void loop() {
         gInjectedButtons = ButtonInput{};
         gHasInjectedButtons = false;
     }
-    gLastSensors = sensorsPoll(nowMs);
+    gLastSensors = sensorsPoll(nowMs, soundQuiet(nowMs));
 
+    gPeerTracker.band = gWorld.band;
     IncomingPeerEvent peerEvents[8]{};
     size_t peerEventCount = 0;
     bleProximitySync(
@@ -226,6 +240,7 @@ void loop() {
     const bool radarNearby = peerTrackerAnyRadarNearby(gPeerTracker);
     const AmbientCommotion commotion = peerTrackerGetCommotion(gPeerTracker);
 
+    const uint32_t syncedClockMs = peerTrackerSyncedClockMs(gPeerTracker, nowMs);
     PetWorldOutput worldOut{};
     petWorldStep(
         gWorld,
@@ -240,6 +255,7 @@ void loop() {
         gEfuseMac,
         esp_random(),
         nowMs,
+        syncedClockMs,
         worldOut,
         commotion);
 
@@ -252,6 +268,9 @@ void loop() {
     }
     if (worldOut.friendSfx != SoundEffect::None) {
         soundPlayFriend(worldOut.friendSfx, worldOut.friendPitchMul, worldOut.friendTimbre);
+    }
+    for (uint8_t i = 0; i < worldOut.toneCount; ++i) {
+        soundPlayTone(worldOut.tones[i], nowMs);
     }
     if (worldOut.txPeerAction != PeerAction::None) {
         Serial.printf(
@@ -266,8 +285,7 @@ void loop() {
             worldOut.txPeerTargetId,
             nowMs);
     }
-    const uint32_t syncedClockMs = peerTrackerSyncedClockMs(gPeerTracker, nowMs);
-    sensorsSetLedMode(worldOut.ledMode, syncedClockMs);
+    sensorsSetLedMode(worldOut.ledMode, worldOut.ledClockMs);
 
     if (worldOut.secretsDirty) {
         storageSaveSecretsMask(gWorld.secretsMask);

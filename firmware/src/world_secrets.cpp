@@ -60,8 +60,11 @@ bool startSecret(Ctx &c, SecretId id, SecretFrom from) {
         // The dream whale swims by without waking anybody.
         c.out.sfx = SoundEffect::None;
     } else {
-        c.out.sfx = info.sfx;
-        c.out.sfxPitchMul = 1.0f;
+        if (from != SecretFrom::Friend || !w.bandPlaying) { // in a band only the finder's console plays the jingle
+            c.out.sfx = info.sfx;
+            c.out.sfxPitchMul = 1.0f;
+            w.tuneUntilMs = c.now + 3200U;
+        }
         c.out.ledMode = LedMode::Celebrate;
         hearts(c, 2200);
         playSecretPose(c, id, info.showMs);
