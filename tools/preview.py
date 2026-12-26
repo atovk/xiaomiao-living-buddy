@@ -122,6 +122,7 @@ SHEETS = {
     "sheet_5_secrets": ("secret_",),
     "sheet_6_buddies": ("species_",),
 }
+COVER = ("egg_almost", "home_day", "trio_party", "band_my_melody", "secret_05_shades_a", "secret_12_fireworks_b")
 
 
 def main():
@@ -137,6 +138,7 @@ def main():
     for sheet, prefixes in SHEETS.items():
         files = [screens / f"{name}.png" for name in names if name.startswith(prefixes)]
         contact_sheet(files, out / f"{sheet}.png", columns=4 if sheet in ("sheet_5_secrets", "sheet_6_buddies") else 5)
+    contact_sheet([screens / f"{name}.png" for name in COVER], out / "cover.png", columns=3)
     print(f"{len(names)} screens and {len(list(sounds.glob('*.wav')))} sounds in {out}")
 
 

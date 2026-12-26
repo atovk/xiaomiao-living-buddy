@@ -21,6 +21,7 @@ constexpr uint16_t SPECIES_INKS[BUDDY_PALETTE_COUNT] = {
     rgb565(236, 234, 222), // Paper Cream
 };
 
+// The six animals are adapted from anthropics/claude-desktop-buddy (MIT), see THIRD_PARTY_NOTICES.md.
 using Sprite5 = const char *const[5]; // 5 rows of 11 columns; column 5 is the centre line
 
 namespace sp_cat {
